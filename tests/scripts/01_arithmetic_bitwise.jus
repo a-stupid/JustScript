@@ -1,0 +1,70 @@
+// 01_arithmetic_bitwise.jus — Precedence, 64-bit bitwise, truthiness, short-circuit, ternary
+
+// Precedence traps
+assert(1 + 2 * 3 == 7, "mul before add")
+assert((1 + 2) * 3 == 9, "parens override")
+assert(1 + 2 << 3 == 24, "add before shift")
+assert(1 << 2 + 1 == 8, "add before shift RHS")
+assert((0xff & 0x0f | 0x30) == 0x3f, "band before bor")
+assert((0b1111 ^ 0b0101 & 0b0011) == 0b1110, "band before bxor")
+assert(- -5 == 5, "double unary minus")
+assert(~~42 == 42, "double bitwise not")
+assert(~0 == -1, "bitwise not zero")
+assert(~(-1) == 0, "bitwise not -1")
+
+// 64-bit shifts & out-of-range shifts (no UB!)
+assert((1 << 40) == 1099511627776, "64-bit left shift")
+assert(((1 << 40) >> 40) == 1, "64-bit right shift")
+assert((1 << 64) == 0, "shift >= 64 yields 0")
+assert((1 << -1) == 0, "negative shl yields 0")
+assert((100 >> 64) == 0, "positive shr >= 64 yields 0")
+assert(((-100) >> 64) == -1, "negative shr >= 64 yields -1")
+
+// Lua-style truthiness
+assert(!!0 == true, "0 is truthy")
+assert(!!"" == true, "empty string is truthy")
+assert(!!{} == true, "empty table is truthy")
+assert(!!true == true, "true is truthy")
+assert(!!false == false, "false is falsy")
+assert(!!nil == false, "nil is falsy")
+
+// Short-circuit side-effect check
+calls = 0
+function bump(val) {
+    calls += 1
+    return val
+}
+
+r1 = false && bump(1)
+assert(r1 == false && calls == 0, "&& short-circuits on false")
+
+r2 = nil && bump(1)
+assert(r2 == nil && calls == 0, "&& short-circuits on nil")
+
+r3 = true || bump(1)
+assert(r3 == true && calls == 0, "|| short-circuits on true")
+
+r4 = 0 || bump(1)
+assert(r4 == 0 && calls == 0, "|| short-circuits on truthy 0")
+
+r5 = false || bump(99)
+assert(r5 == 99 && calls == 1, "|| evaluates RHS when LHS falsy")
+
+r6 = 0 && bump(77)
+assert(r6 == 77 && calls == 2, "&& evaluates RHS when LHS truthy")
+
+// Chained ternary
+function grade(score) {
+    return score >= 90 ? "A" : score >= 80 ? "B" : score >= 70 ? "C" : "F"
+}
+assert(grade(95) == "A", "grade A")
+assert(grade(82) == "B", "grade B")
+assert(grade(70) == "C", "grade C")
+assert(grade(40) == "F", "grade F")
+
+// String escapes & concat
+assert("a" .. "b" .. "c" == "abc", "concat chain")
+assert("val=" .. 123 .. ":" .. true .. ":" .. nil == "val=123:true:nil", "concat coercion")
+assert(#"hello\nworld" == 11, "escape length")
+
+return "ok-01"

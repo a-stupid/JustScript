@@ -1,0 +1,83 @@
+// 02_scoping_closures.jus — Deep closures, shared upvalues, loop capture, shadowing, multi-return
+
+// 1. 3-level nested closure capturing the same mutable upvalue
+function make_bank(initial) {
+    local balance = initial
+    function make_ops() {
+        return {
+            deposit: function(n) {
+                balance += n
+                return balance
+            },
+            withdraw: function(n) {
+                balance -= n
+                return balance
+            },
+            get: function() {
+                return balance
+            }
+        }
+    }
+    return make_ops()
+}
+
+acct = make_bank(100)
+assert(acct.deposit(50) == 150, "deposit")
+assert(acct.withdraw(30) == 120, "withdraw")
+assert(acct.get() == 120, "shared upvalue get")
+
+// 2. Closures created inside a loop must capture each iteration's local!
+fns = []
+for (local i = 0; i < 5; i += 1) {
+    local captured = i * 10
+    fns[i] = function() { return captured }
+}
+assert(fns[0]() == 0, "loop capture 0")
+assert(fns[1]() == 10, "loop capture 1")
+assert(fns[2]() == 20, "loop capture 2")
+assert(fns[3]() == 30, "loop capture 3")
+assert(fns[4]() == 40, "loop capture 4")
+
+// 3. Upvalue closed on `break` and `continue`
+saved = nil
+for (local i = 0; i < 10; i += 1) {
+    local v = i + 100
+    if (i == 4) {
+        saved = function() { return v }
+        break
+    }
+}
+assert(saved() == 104, "upvalue closed cleanly on break")
+
+// 4. Local shadowing across nested blocks
+x = 1
+{
+    local x = 2
+    {
+        local x = 3
+        assert(x == 3, "innermost shadow")
+    }
+    assert(x == 2, "middle shadow")
+}
+assert(x == 1, "outer x untouched")
+
+// 5. Flexible arity (nil padding & extra arg trimming)
+function flex(a, b, c) {
+    return a, b, c
+}
+r1, r2, r3 = flex(10)
+assert(r1 == 10 && r2 == nil && r3 == nil, "missing args padded with nil")
+r1, r2, r3 = flex(1, 2, 3, 4, 5)
+assert(r1 == 1 && r2 == 2 && r3 == 3, "extra args trimmed")
+
+// 6. 3-way swap
+a, b, c = 1, 2, 3
+a, b, c = c, a, b
+assert(a == 3 && b == 1 && c == 2, "3-way swap")
+
+// 7. Public exports & const functions
+public const VERSION = 1
+public const function double_it(n) { return n * 2 }
+assert(double_it(21) == 42, "public const function")
+
+return "ok-02"

@@ -1,0 +1,3 @@
+// Explicit top-level return (Lua style) overrides public exports
+public const IGNORED = 1
+return { custom: 777 }

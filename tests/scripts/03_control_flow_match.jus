@@ -1,0 +1,87 @@
+// 03_control_flow_match.jus — Nested loops, break/continue, do-while, match, mutual recursion
+
+// 1. Nested loops: inner break/continue must NOT affect outer loop
+outer_hits = 0
+inner_sum = 0
+for (local i = 0; i < 4; i += 1) {
+    outer_hits += 1
+    local j = 0
+    while (j < 10) {
+        j += 1
+        if (j == 2) { continue }
+        if (j == 5) { break }
+        inner_sum += j // 1 + 3 + 4 = 8 per outer iteration
+    }
+}
+assert(outer_hits == 4, "outer loop ran 4 times")
+assert(inner_sum == 32, "inner loop sum 4 * 8 = 32")
+
+// 2. do ... while with continue (must jump to condition, not infinite loop!)
+dw_count = 0
+dw_sum = 0
+do {
+    dw_count += 1
+    if (dw_count == 2) { continue }
+    dw_sum += dw_count
+} while (dw_count < 4)
+assert(dw_count == 4, "do-while ran 4 times")
+assert(dw_sum == 8, "do-while skipped 2: 1 + 3 + 4 = 8")
+
+// 3. match expression edge cases
+function describe(v) {
+    return match (v) {
+        nil => "nothing",
+        true => "yes",
+        false => "no",
+        0 => "zero",
+        1, 2, 3 => "small",
+        "hi", "hello" => "greeting",
+        _ => "other:" .. tostring(v)
+    }
+}
+assert(describe(nil) == "nothing", "match nil")
+assert(describe(true) == "yes", "match true")
+assert(describe(false) == "no", "match false")
+assert(describe(0) == "zero", "match 0")
+assert(describe(2) == "small", "match multi-pattern")
+assert(describe("hello") == "greeting", "match string")
+assert(describe(99) == "other:99", "match wildcard")
+
+// 4. match without wildcard returns nil when nothing matches
+unmatched = match (42) {
+    1 => "one",
+    2 => "two"
+}
+assert(unmatched == nil, "match without wildcard returns nil")
+
+// 5. Nested match & block arm side effects
+log = ""
+match ("outer") {
+    "outer" => {
+        log ..= "A"
+        local inner = match (2) {
+            1 => "one",
+            2 => "two",
+            _ => "?"
+        }
+        log ..= "-" .. inner
+    }
+}
+assert(log == "A-two", "nested match with block arm")
+
+// 6. Mutual recursion (even / odd)
+is_odd = nil
+function is_even(n) {
+    if (n == 0) { return true }
+    return is_odd(n - 1)
+}
+is_odd = function(n) {
+    if (n == 0) { return false }
+    return is_even(n - 1)
+}
+assert(is_even(10) == true, "10 is even")
+assert(is_odd(10) == false, "10 is not odd")
+assert(is_odd(11) == true, "11 is odd")
+assert(is_even(11) == false, "11 is not even")
+
+return "ok-03"

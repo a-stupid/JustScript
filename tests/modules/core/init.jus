@@ -1,0 +1,6 @@
+// Loaded via require("self/core") — folder MUST contain init.jus
+load_count = 1
+public const NAME = "JustCore"
+public function get_loads() {
+    return load_count
+}

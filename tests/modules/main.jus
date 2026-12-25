@@ -1,0 +1,83 @@
+// Comprehensive Milestone 6 test: std/*, self/*, ./, bare package, caching, cycles, pcall/xpcall
+
+// 1. std/* libraries
+math = require("std/math")
+str  = require("std/string")
+tbl  = require("std/table")
+io   = require("std/io")
+os   = require("std/os")
+
+assert(math.sqrt(25) == 5, "math.sqrt")
+assert(math.abs(-42) == 42, "math.abs")
+assert(math.clamp(150, 0, 100) == 100, "math.clamp")
+assert(math.min(5, 2, 9) == 2 && math.max(5, 2, 9) == 9, "math.min/max")
+assert(math.pow(2, 10) == 1024, "math.pow")
+
+assert(str.upper("just") == "JUST", "str.upper")
+assert(str.lower("SCRIPT") == "script", "str.lower")
+assert(str.sub("JustScript", 0, 4) == "Just", "str.sub")
+assert(str.contains("JustScript", "Script") == true, "str.contains")
+assert(str.starts_with("JustScript", "Just") == true, "str.starts_with")
+assert(str.ends_with("JustScript", "Script") == true, "str.ends_with")
+assert(str.trim("  hi \n") == "hi", "str.trim")
+
+list = [1, 2]
+tbl.insert(list, 3)
+assert(tbl.len(list) == 3 && list[2] == 3, "tbl.insert")
+assert(tbl.remove(list) == 3 && tbl.len(list) == 2, "tbl.remove")
+cloned = tbl.clone(list)
+cloned[0] = 99
+assert(list[0] == 1 && cloned[0] == 99, "tbl.clone")
+
+assert(io.file_exists("tests/modules/vec.jus") == true, "io.file_exists")
+assert(os.clock() >= 0, "os.clock")
+
+// 2. Relative module + private metatable isolation
+vec = require("./vec")
+a = vec.Vec(3, 4)
+b = vec.Vec(1, 2)
+c = a + b
+assert(tostring(c) == "(4, 6)", "exported Vec uses private vec_mt")
+assert(typeof(c) == "Vec2", "typeof Vec2 across module boundary")
+assert(vec.vec_mt == nil, "private vec_mt must NOT leak to exports")
+
+// 3. self/ module (must have init.jus) & module caching
+core1 = require("self/core")
+core2 = require("self/core")
+assert(core1.NAME == "JustCore", "self/core export")
+assert(rawequal(core1, core2), "module cache returns exact same table")
+assert(core1.get_loads() == 1, "module evaluated only once")
+
+// 4. Bare package require (no pkg/ prefix)
+mini_json = require("mini_json")
+assert(mini_json.encode_pair("ok", true) == "{\"ok\":true}", "bare package require")
+
+// 5. Explicit top-level return (Lua style)
+ex = require("./explicit_ret")
+assert(ex.custom == 777 && ex.IGNORED == nil, "explicit return overrides exports")
+
+// 6. pcall & xpcall & error
+ok1, val1 = pcall(function(x) { return x * 3 }, 14)
+assert(ok1 == true && val1 == 42, "pcall success")
+
+ok2, err2 = pcall(function() { error("custom failure") })
+assert(ok2 == false && err2 == "custom failure", "pcall catches error()")
+
+ok3, err3 = pcall(function() { return 1 + "bad" })
+assert(ok3 == false && str.contains(err3, "Cannot add"), "pcall catches VM runtime error")
+
+ok4, err4 = xpcall(
+    function() { error("boom") },
+    function(e) { return "HANDLED:" .. e }
+)
+assert(ok4 == false && err4 == "HANDLED:boom", "xpcall invokes error handler")
+
+// 7. self/ without init.jus MUST fail (caught via pcall)
+ok5, err5 = pcall(function() { return require("self/no_init") })
+assert(ok5 == false && str.contains(err5, "init.jus"), "self/ requires init.jus")
+
+// 8. Circular require detection (caught via pcall)
+ok6, err6 = pcall(function() { return require("./cycle_a") })
+assert(ok6 == false && str.contains(err6, "Circular require"), "circular require detected")
+
+return "ok-m6"

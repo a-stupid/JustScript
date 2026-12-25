@@ -1,0 +1,101 @@
+// 04_tables_metatables.jus — Inheritance chain, __newindex proxy, ALL metamethods, side-effect-once
+
+// 1. Prototype inheritance chain: Animal -> Dog -> buddy
+Animal = {}
+Animal.__index = Animal
+Animal.speak = function(self) { return self.name .. " makes a sound" }
+Animal.kind = "animal"
+
+Dog = setmetatable({}, Animal)
+Dog.__index = Dog
+Dog.__type = "Dog"
+Dog.speak = function(self) { return self.name .. " barks!" }
+
+buddy = setmetatable({ name: "Buddy" }, Dog)
+assert(buddy.speak(buddy) == "Buddy barks!", "overridden method")
+assert(buddy.kind == "animal", "inherited 2-level property")
+assert(type(buddy) == "table", "raw type is table")
+assert(typeof(buddy) == "Dog", "custom typeof is Dog")
+
+// 2. __newindex proxy / write interceptor
+backing = {}
+writes = 0
+proxy = setmetatable({}, {
+    __index: backing,
+    __newindex: function(self, k, v) {
+        writes += 1
+        backing[k] = v * 2
+    }
+})
+proxy.a = 10
+proxy.b = 25
+assert(writes == 2, "__newindex intercepted 2 writes")
+assert(proxy.a == 20 && proxy.b == 50, "proxy reads transformed values")
+assert(rawget(proxy, "a") == nil, "rawget bypasses __index")
+
+// 3. Compound assignment on nested table evaluates target & key ONLY ONCE!
+tbl_evals = 0
+key_evals = 0
+grid = [[1, 2], [3, 4]]
+function get_row() {
+    tbl_evals += 1
+    return grid[1]
+}
+function get_col() {
+    key_evals += 1
+    return 0
+}
+get_row()[get_col()] += 100
+assert(grid[1][0] == 103, "nested compound assignment result")
+assert(tbl_evals == 1, "target evaluated exactly once")
+assert(key_evals == 1, "key evaluated exactly once")
+
+// 4. Full operator metamethod suite on a BoxedInt type
+box_mt = {}
+box_mt.__type = "Box"
+function Box(v) { return setmetatable({ v: v }, box_mt) }
+
+box_mt.__add    = function(a, b) { return Box(a.v + b.v) }
+box_mt.__sub    = function(a, b) { return Box(a.v - b.v) }
+box_mt.__mul    = function(a, b) { return Box(a.v * b.v) }
+box_mt.__div    = function(a, b) { return Box(a.v / b.v) }
+box_mt.__mod    = function(a, b) { return Box(a.v % b.v) }
+box_mt.__unm    = function(a)    { return Box(-a.v) }
+box_mt.__concat = function(a, b) { return Box(a.v * 100 + b.v) }
+box_mt.__len    = function(a)    { return a.v }
+box_mt.__band   = function(a, b) { return Box(a.v & b.v) }
+box_mt.__bor    = function(a, b) { return Box(a.v | b.v) }
+box_mt.__bxor   = function(a, b) { return Box(a.v ^ b.v) }
+box_mt.__bnot   = function(a)    { return Box(~a.v) }
+box_mt.__shl    = function(a, b) { return Box(a.v << b.v) }
+box_mt.__shr    = function(a, b) { return Box(a.v >> b.v) }
+box_mt.__eq     = function(a, b) { return a.v == b.v }
+box_mt.__lt     = function(a, b) { return a.v < b.v }
+box_mt.__le     = function(a, b) { return a.v <= b.v }
+box_mt.__call   = function(self, x, y) { return self.v + x, self.v + y }
+box_mt.__tostring = function(self) { return "Box(" .. self.v .. ")" }
+
+b10 = Box(10)
+b3  = Box(3)
+assert((b10 + b3) == Box(13), "__add")
+assert((b10 - b3) == Box(7), "__sub")
+assert((b10 * b3) == Box(30), "__mul")
+assert((Box(12) / b3) == Box(4), "__div")
+assert((b10 % b3) == Box(1), "__mod")
+assert((-b3) == Box(-3), "__unm")
+assert((b10 .. b3) == Box(1003), "__concat")
+assert(#b10 == 10, "__len")
+assert((Box(0b1100) & Box(0b1010)) == Box(8), "__band")
+assert((Box(0b1100) | Box(0b1010)) == Box(14), "__bor")
+assert((Box(0b1100) ^ Box(0b1010)) == Box(6), "__bxor")
+assert((~Box(0)) == Box(-1), "__bnot")
+assert((Box(1) << Box(4)) == Box(16), "__shl")
+assert((Box(32) >> Box(2)) == Box(8), "__shr")
+assert(b3 < b10 && b10 > b3 && b3 <= b3 && b10 >= b3 && b10 != b3, "comparisons")
+assert(tostring(b10) == "Box(10)", "__tostring")
+
+// __call with multiple return values!
+m1, m2 = b10(5, 7)
+assert(m1 == 15 && m2 == 17, "__call multi-return")
+
+return "ok-04"

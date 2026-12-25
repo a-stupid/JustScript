@@ -1,0 +1,4 @@
+// Bare package: require("mini_json")
+public function encode_pair(k, v) {
+    return "{\"" .. k .. "\":" .. tostring(v) .. "}"
+}

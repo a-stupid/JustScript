@@ -1,0 +1,16 @@
+// Private metatable (invisible to importers, but accessible by exported Vec!)
+vec_mt = {}
+vec_mt.__type = "Vec2"
+vec_mt.__add = function(a, b) {
+    return setmetatable({ x: a.x + b.x, y: a.y + b.y }, vec_mt)
+}
+vec_mt.__tostring = function(self) {
+    return "(" .. self.x .. ", " .. self.y .. ")"
+}
+
+public const ZERO = setmetatable({ x: 0, y: 0 }, vec_mt)
+
+public const function Vec(x, y) {
+    local v = { x: x, y: y }
+    return setmetatable(v, vec_mt)
+}

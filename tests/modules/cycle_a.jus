@@ -1,0 +1,2 @@
+b = require("./cycle_b")
+public const A = 1
