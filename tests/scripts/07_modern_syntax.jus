@@ -1,0 +1,360 @@
+// Milestone 9 — Modern Syntax & Ergonomics end-to-end verification
+
+math = require("std/math")
+
+// ============================================================
+// 1. Built-in tonumber(v [, base])
+// ============================================================
+assert(tonumber("42") == 42)
+assert(tonumber("  -3.5  ") == -3.5)
+assert(tonumber("1e4") == 10000)
+assert(tonumber("0xff") == 255)
+assert(tonumber("-0x10") == -16)
+assert(tonumber("0b10110") == 22)
+assert(tonumber(123) == 123)
+assert(tonumber("ff", 16) == 255)
+assert(tonumber("1010", 2) == 10)
+assert(tonumber("z", 36) == 35)
+assert(tonumber("-10", 16) == -16)
+assert(tonumber("abc") == nil)
+assert(tonumber("") == nil)
+assert(tonumber("12px") == nil)
+assert(tonumber("2", 2) == nil)
+assert(tonumber(true) == nil)
+assert(tonumber({}) == nil)
+
+// ============================================================
+// 2. enum (auto-increment, bitflags, strings, readonly + const)
+// ============================================================
+enum State {
+    Idle,
+    Running,
+    Paused,
+    Stopped,
+}
+
+assert(State.Idle == 0)
+assert(State.Running == 1)
+assert(State.Paused == 2)
+assert(State.Stopped == 3)
+assert(type(State) == "table")
+assert(typeof(State) == "Enum")
+
+enum Http {
+    Ok = 200,
+    Created,
+    Accepted,
+    BadRequest = 400,
+    NotFound = 404,
+}
+assert(Http.Ok == 200)
+assert(Http.Created == 201)
+assert(Http.Accepted == 202)
+assert(Http.BadRequest == 400)
+assert(Http.NotFound == 404)
+
+enum Permission {
+    None  = 0,
+    Read  = 1 << 0,
+    Write = 1 << 1,
+    Exec  = 1 << 2,
+    All   = Read | Write | Exec,
+}
+assert(Permission.None == 0)
+assert(Permission.Read == 1)
+assert(Permission.Write == 2)
+assert(Permission.Exec == 4)
+assert(Permission.All == 7)
+perms = Permission.Read | Permission.Write
+assert((perms & Permission.Write) != 0)
+assert((perms & Permission.Exec) == 0)
+
+enum Method {
+    Get  = "GET",
+    Post = "POST",
+}
+assert(Method.Get == "GET")
+assert(Method.Post == "POST")
+
+cur_state = State.Running
+state_label = match (cur_state) {
+    State.Idle    => "waiting",
+    State.Running => "busy",
+    State.Paused  => "paused",
+    _             => "unknown",
+}
+assert(state_label == "busy")
+
+// Readonly check at runtime
+ok_mut, _ = pcall(function() { State.Idle = 99 })
+assert(!ok_mut)
+
+// Local enum inside a function
+function test_local_enum() {
+    local enum Axis { X, Y, Z }
+    return Axis.X + Axis.Y + Axis.Z
+}
+assert(test_local_enum() == 3)
+
+// ============================================================
+// 3. Variadic (...args) & Spread (...arr, ...tbl)
+// ============================================================
+function sum(...nums) {
+    local total = 0
+    for i = 0, #nums - 1 {
+        total += nums[i]
+    }
+    return total
+}
+assert(sum() == 0)
+assert(sum(7) == 7)
+assert(sum(1, 2, 3, 4, 5) == 15)
+
+function join(sep, ...parts) {
+    local out = ""
+    for i = 0, #parts - 1 {
+        if (i > 0) { out ..= sep }
+        out ..= tostring(parts[i])
+    }
+    return out
+}
+assert(join("-", "a", "b", "c") == "a-b-c")
+assert(join(",") == "")
+
+// Named args + variadic rest
+function tagged(tag = "LOG", ...vals) {
+    return tag .. ":" .. tostring(#vals)
+}
+assert(tagged("ERR", 1, 2, 3) == "ERR:3")
+assert(tagged(tag = "WARN") == "WARN:0")
+
+// Spread in array literals
+base = [1, 2]
+more = [4, 5]
+merged = [0, ...base, 3, ...more, 6]
+assert(#merged == 7)
+assert(merged[0] == 0 && merged[1] == 1 && merged[2] == 2 && merged[3] == 3 && merged[4] == 4 && merged[5] == 5 && merged[6] == 6)
+
+// Spread in table literals
+defaults = { host: "127.0.0.1", port: 80, tls: false }
+cfg = { ...defaults, port: 8080, env: "prod" }
+assert(cfg.host == "127.0.0.1")
+assert(cfg.port == 8080)
+assert(cfg.tls == false)
+assert(cfg.env == "prod")
+
+// Spread in function calls (JustScript + Native + Method)
+assert(sum(...merged) == 21)
+assert(sum(100, ...base, 200, ...more) == 312)
+assert(math.max(...merged) == 6)
+assert(math.min(10, ...base, -5) == -5)
+
+// Roblox-style Signal:Fire(...args)
+Signal = {}
+Signal.__index = Signal
+function Signal.new() {
+    return setmetatable({ cbs: {}, n: 0 }, Signal)
+}
+function Signal:Connect(cb) {
+    self.cbs[self.n] = cb
+    self.n += 1
+}
+function Signal:Fire(...args) {
+    local res = {}
+    for i = 0, self.n - 1 {
+        res[i] = self.cbs[i](...args)
+    }
+    return res
+}
+
+sig = Signal.new()
+sig:Connect((a, b, c) => a + b + c)
+sig:Connect((...xs) => #xs)
+fired = sig:Fire(10, 20, 30)
+assert(fired[0] == 60)
+assert(fired[1] == 3)
+
+// ============================================================
+// 4. Automatic Function Overloads (Arity-only O(1) + Variadic Fallback)
+// ============================================================
+function range(stop) {
+    return range(0, stop, 1)
+}
+function range(start, stop) {
+    return range(start, stop, 1)
+}
+function range(start, stop, step) {
+    local out = {}
+    local k = 0
+    for i = start, stop - 1, step {
+        out[k] = i
+        k += 1
+    }
+    return out
+}
+
+r1 = range(4)
+assert(#r1 == 4 && r1[0] == 0 && r1[3] == 3)
+r2 = range(2, 5)
+assert(#r2 == 3 && r2[0] == 2 && r2[2] == 4)
+r3 = range(0, 10, 3)
+assert(#r3 == 4 && r3[0] == 0 && r3[1] == 3 && r3[2] == 6 && r3[3] == 9)
+
+assert(type(range) == "function")
+assert(typeof(range) == "function")
+
+// First-class overload reference
+range_fn = range
+assert(#range_fn(3) == 3)
+
+// Redefining same arity updates only that arity (REPL/hot-reload friendly)
+function ping(a) { return "v1:" .. a }
+function ping(a, b) { return a .. "+" .. b }
+assert(ping("x") == "v1:x")
+assert(ping("x", "y") == "x+y")
+function ping(a) { return "v2:" .. a }
+assert(ping("x") == "v2:x")
+assert(ping("x", "y") == "x+y")
+
+// Overload method syntax + variadic fallback (no keyword needed!)
+Logger = {}
+Logger.__index = Logger
+function Logger.new(tag) {
+    return setmetatable({ tag: tag }, Logger)
+}
+function Logger:Write(msg) {
+    return self.tag .. ":" .. msg
+}
+function Logger:Write(fmt, ...args) {
+    return self.tag .. ":" .. fmt .. ":" .. tostring(#args)
+}
+
+lg = Logger.new("APP")
+assert(lg:Write("boot") == "APP:boot")
+assert(lg:Write("vals", 1, 2, 3) == "APP:vals:3")
+
+// Local overload capturing upvalue
+function make_adder(bias) {
+    local function add(a) { return a + bias }
+    local function add(a, b) { return a + b + bias }
+    local function add(a, b, ...rest) { return a + b + sum(...rest) + bias }
+    return add
+}
+adder = make_adder(100)
+assert(adder(5) == 105)
+assert(adder(5, 6) == 111)
+assert(adder(1, 2, 3, 4) == 110)
+
+// `overload` is no longer a reserved keyword and can be used as a normal identifier
+overload = 42
+assert(overload == 42)
+
+// ============================================================
+// 5. String Interpolation (Backtick Template Strings)
+// ============================================================
+assert(`plain template` == "plain template")
+name = "Alice"
+score = 95
+msg = `Player ${name} scored ${score} (${score >= 50 ? "PASS" : "FAIL"})`
+assert(msg == "Player Alice scored 95 (PASS)")
+
+// Nested templates & table literal inside ${...}
+nested = `outer[${`inner:${1 + 2}`}] val=${{ k: 77 }.k}`
+assert(nested == "outer[inner:3] val=77")
+
+// __tostring metamethod in interpolation
+vec_mt = { __tostring: (v) => `(${v.x},${v.y})` }
+v = setmetatable({ x: 3, y: 4 }, vec_mt)
+assert(`pos=${v}` == "pos=(3,4)")
+
+// Escapes & single-expr template
+assert(`\${escaped} \`tick\`` == "${escaped} `tick`")
+assert(`${42}` == "42")
+
+// ============================================================
+// 6. Optional Chaining (?.) & Nullish Coalescing (??)
+// ============================================================
+user_full = {
+    address: { city: "Bangkok" },
+    scores: [10, 20, 30],
+    greet: (who) => `hi ${who}`,
+}
+user_partial = { address: nil }
+user_nil = nil
+
+assert(user_full?.address?.city == "Bangkok")
+assert(user_partial?.address?.city == nil)
+assert(user_nil?.address?.city == nil)
+// Short-circuit across non-optional `.city` when root is nil:
+assert(user_nil?.address.city == nil)
+
+assert(user_full?.scores?.[1] == 20)
+assert(user_nil?.scores?.[0] == nil)
+
+// Optional call short-circuits arguments when callee is nil
+eval_count = 0
+function bump() {
+    eval_count += 1
+    return 99
+}
+assert(user_full?.greet?.("dev") == "hi dev")
+assert(user_nil?.greet?.(bump()) == nil)
+assert(eval_count == 0)
+
+// Multi-return optional call
+pair_fn = nil
+pa, pb = pair_fn?.(1, 2)
+assert(pa == nil && pb == nil)
+pair_fn = function(x, y) { return x * 2, y * 3 }
+pa, pb = pair_fn?.(4, 5)
+assert(pa == 8 && pb == 15)
+
+// Nullish coalescing ?? (only nil falls back, NOT false or 0 or "")
+assert((nil ?? 3000) == 3000)
+assert((false ?? true) == false)
+assert((0 ?? 42) == 0)
+assert(("" ?? "fallback") == "")
+assert((user_partial?.address?.city ?? "Unknown") == "Unknown")
+// Short-circuit right side of ??
+assert((123 ?? bump()) == 123)
+assert(eval_count == 0)
+
+// ============================================================
+// 7. Short Lambda ((params) => expr / { ... })
+// ============================================================
+zero = () => 42
+double = (x) => x * 2
+add_def = (a, b = 10) => a + b
+count_args = (...xs) => #xs
+block_lam = (x) => {
+    local y = x + 1
+    return y * y
+}
+
+assert(zero() == 42)
+assert(double(21) == 42)
+assert(add_def(5) == 15)
+assert(add_def(5, 7) == 12)
+assert(count_args(1, 2, 3, 4) == 4)
+assert(block_lam(5) == 36)
+
+// Higher-order map with arrow lambda
+function map_arr(arr, fn) {
+    local out = {}
+    for i = 0, #arr - 1 {
+        out[i] = fn(arr[i])
+    }
+    return out
+}
+doubled = map_arr([1, 2, 3, 4], (n) => n * 2)
+assert(#doubled == 4 && doubled[0] == 2 && doubled[3] == 8)
+
+// Match arm with parenthesized pattern + returning arrow lambda from match arm
+pick_op = match (2) {
+    (1) => (x) => x + 1,
+    (2) => (x) => x * 10,
+    _   => (x) => x,
+}
+assert(pick_op(7) == 70)
+
+return "ok-07"

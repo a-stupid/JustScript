@@ -3,25 +3,82 @@ ifeq ($(origin CC),default)
 endif
 STD     ?= -std=c23
 WARN    := -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion
-CFLAGS  := $(STD) $(WARN) -Isrc
+INC     := \
+	-Isrc \
+	-Isrc/common \
+	-Isrc/ast \
+	-Isrc/bytecode \
+	-Isrc/compiler \
+	-Isrc/vm \
+	-Isrc/require \
+	-Isrc/stdlib \
+	-Isrc/cli
+CFLAGS  := $(STD) $(WARN) $(INC)
 LDFLAGS := -lm
 
 BUILD_DIR := build
-CORE_SRCS := \
-	src/memory.c \
-	src/value.c \
-	src/table.c \
-	src/object.c \
-	src/gc.c \
-	src/chunk.c \
-	src/lexer.c \
-	src/arena.c \
-	src/ast.c \
-	src/parser.c \
-	src/compiler.c \
-	src/vm.c \
-	src/std_lib.c
-CORE_OBJS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(CORE_SRCS))
+JUST_BIN  := $(BUILD_DIR)/just
+
+COMMON_SRCS := \
+	src/common/memory.c \
+	src/common/arena.c
+
+AST_SRCS := \
+	src/ast/lexer.c \
+	src/ast/ast.c \
+	src/ast/parser.c \
+	src/ast/parser_expr.c
+
+BYTECODE_SRCS := \
+	src/bytecode/chunk.c
+
+COMPILER_SRCS := \
+	src/compiler/compiler.c \
+	src/compiler/compiler_expr.c \
+	src/compiler/compiler_stmt.c
+
+VM_SRCS := \
+	src/vm/value.c \
+	src/vm/table.c \
+	src/vm/object.c \
+	src/vm/gc.c \
+	src/vm/vm.c \
+	src/vm/vm_meta.c \
+	src/vm/vm_exec.c \
+	src/vm/vm_builtins.c \
+	src/vm/vm_coroutine.c \
+	src/vm/vm_scheduler.c
+
+REQUIRE_SRCS := \
+	src/require/path_utils.c \
+	src/require/resolver.c \
+	src/require/require.c
+
+STDLIB_SRCS := \
+	src/stdlib/std_math.c \
+	src/stdlib/std_string.c \
+	src/stdlib/std_table.c \
+	src/stdlib/std_io.c \
+	src/stdlib/std_os.c \
+	src/stdlib/std_json.c \
+	src/stdlib/std_coroutine.c \
+	src/stdlib/std_task.c
+
+CLI_SRCS := \
+	src/cli/runner.c \
+	src/cli/repl.c \
+	src/cli/main.c
+
+LIB_SRCS := \
+	$(COMMON_SRCS) \
+	$(AST_SRCS) \
+	$(BYTECODE_SRCS) \
+	$(COMPILER_SRCS) \
+	$(VM_SRCS) \
+	$(REQUIRE_SRCS) \
+	$(STDLIB_SRCS)
+LIB_OBJS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(LIB_SRCS))
+CLI_OBJS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(CLI_SRCS))
 
 TEST_BINS := \
 	$(BUILD_DIR)/test_core \
@@ -30,39 +87,48 @@ TEST_BINS := \
 	$(BUILD_DIR)/test_tables \
 	$(BUILD_DIR)/test_scripts \
 	$(BUILD_DIR)/test_gc \
-	$(BUILD_DIR)/test_modules
+	$(BUILD_DIR)/test_modules \
+	$(BUILD_DIR)/test_concurrency \
+	$(BUILD_DIR)/test_cli
 
-.PHONY: all debug release test test-stress-gc test-asan clean
+.PHONY: all debug release test test-stress-gc test-asan bench clean
 
 all: debug
 
 debug: CFLAGS += -g -O0
-debug: $(CORE_OBJS)
+debug: $(JUST_BIN)
 
 release: CFLAGS += -O2 -DNDEBUG
-release: $(CORE_OBJS)
+release: $(JUST_BIN)
+
+bench: release
+	python3 bench/run_bench.py
 
 $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
 
-$(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
+$(BUILD_DIR)/obj/%.o: src/%.c
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(JUST_BIN): $(LIB_OBJS) $(CLI_OBJS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(LIB_OBJS) $(CLI_OBJS) -o $@ $(LDFLAGS)
+
 test: CFLAGS += -g -O0
-test: $(TEST_BINS)
+test: $(JUST_BIN) $(TEST_BINS)
 	@for t in $(TEST_BINS); do ./$$t || exit 1; done
 
 test-stress-gc: CFLAGS += -g -O1 -DJUST_DEBUG_STRESS_GC
-test-stress-gc: clean $(TEST_BINS)
+test-stress-gc: clean $(JUST_BIN) $(TEST_BINS)
 	@for t in $(TEST_BINS); do ./$$t || exit 1; done
 
 test-asan: CFLAGS += -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 test-asan: LDFLAGS += -fsanitize=address,undefined
-test-asan: clean $(TEST_BINS)
+test-asan: clean $(JUST_BIN) $(TEST_BINS)
 	@for t in $(TEST_BINS); do ./$$t || exit 1; done
 
-$(BUILD_DIR)/test_%: $(CORE_OBJS) tests/test_%.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $(CORE_OBJS) tests/test_$*.c -o $@ $(LDFLAGS)
+$(BUILD_DIR)/test_%: $(LIB_OBJS) tests/test_%.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(LIB_OBJS) tests/test_$*.c -o $@ $(LDFLAGS)
 
 clean:
 	rm -rf $(BUILD_DIR)

@@ -22,18 +22,22 @@ status: draft
 ## Map of Content (สารบัญเอกสาร)
 
 ### 1. การออกแบบภาษา (Language Design)
-- [[01-Language-Syntax]] — ไวยากรณ์หลัก `{ }`, ไม่มี `let`, optional `;`, `function`, operators, control flow
+- [[01-Language-Syntax]] — ไวยากรณ์หลัก `{ }`, ไม่มี `let`, optional `;`, `function`, operators, control flow, Luau-style `for`
 - [[02-Modifiers-and-Scoping]] — กฎของ 4 Modifiers (`public`, `local`, `const`, `readonly`) และระบบ Module Scope
 - [[03-Tables-and-Metatables]] — โครงสร้าง `Table` และระบบ `Metatable` แบบ Lua ตั้งแต่ Day 1
 - [[04-Coroutine-Library]] — ไลบรารีมาตรฐาน `coroutine` สำหรับการทำงานแบบ cooperative concurrency
 - [[07-Module-System-and-Require]] — ระบบโมดูล `require` (`std/`, `self/` สำหรับ `init.jus`, `./`, `../`, และชื่อแพ็กเกจตรงๆ)
 - [[08-Task-Library]] — ไลบรารีมาตรฐาน `std/task` (Cooperative Scheduler คู่กับ `coroutine`)
+- [[11-Modern-Syntax-and-Ergonomics]] — ฟีเจอร์ v1.1: `enum` + bitflags, variadic `...args` & spread, auto function overloads (arity-only), `tonumber`, template strings, `?.`/`??`, short lambdas
+- [[12-Standard-Library-and-Primitive-Methods]] — Primitive Methods (`"hi":upper()`, `(-5):abs()`) และส่วนขยาย `std/string`, `std/table`, `std/math`, `std/json`, `std/os`, `std/io`
 
 ### 2. สถาปัตยกรรมภายในและเครื่องมือ (Runtime & Tooling)
 - [[05-VM-Architecture]] — โครงสร้าง Stack-based VM, Bytecode, Value representation, Closures และ Upvalues
 - [[06-Tracing-GC]] — ระบบ Tri-color Mark-and-Sweep Tracing Garbage Collector ในภาษา C
-- [[09-Roadmap]] — แผนการพัฒนาแบบละเอียด (Milestone 0–8)
+- [[09-Roadmap]] — แผนการพัฒนาแบบละเอียด (Milestone 0–13)
 - [[10-Analyzer-and-LSP]] — สถาปัตยกรรม Static Analyzer (`just check`) และ LSP Server (`just-ls`)
+- [[13-Runtime-Debugging-and-Optimization]] — Stack Trace, `std/debug`, Weak Tables (`__mode`), Advanced Metatables และแผน VM Optimization จากผล Benchmark
+- [[14-Embedding-and-Sandbox-Safety]] — Public C Embedding API (Value/Handle-based ใช้ง่ายกว่า Lua), `JustUserdata`, Capability Sandbox และตัวกันค้าง/OOM/Bomb 4 ชั้น
 
 ---
 

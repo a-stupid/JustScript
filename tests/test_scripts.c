@@ -106,8 +106,82 @@ static void run_negative_tests(void) {
     expect_error("infinite __call cycle", "a = {}\nsetmetatable(a, { __call: a })\na()", JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("assert failure", "assert(false, 'boom')", JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("len on number", "x = #42", JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("positional after named arg",
+                 "function f(a, b) { return a }\nf(a = 1, 2)",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("duplicate named arg",
+                 "function f(a, b) { return a }\nf(a = 1, a = 2)",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("colon rejected in default param",
+                 "function f(a: 1) { return a }",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("duplicate parameter name",
+                 "function f(a, a) { return a }",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("modifier on method decl",
+                 "T = {}\nlocal function T:m() {}",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("unknown named arg",
+                 "function f(a = 1) { return a }\nf(nope = 2)",
+                 JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("param passed positional and named",
+                 "function f(a = 1, b = 2) { return a + b }\nf(10, a = 20)",
+                 JUST_INTERPRET_RUNTIME_ERROR);
 
-    printf("  [ok] 26 negative/error edge cases\n");
+    // Milestone 9 negative/adversarial tests
+    expect_error("enum const reassign",
+                 "enum E { A, B }\nE = 1",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("enum readonly mutate",
+                 "enum E { A, B }\nE.A = 99",
+                 JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("enum duplicate member",
+                 "enum E { A, A }",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("public enum inside block",
+                 "{ public enum E { A } }",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("overload with default param (new has default)",
+                 "function f(a) { return a }\nfunction f(a, b = 1) { return a + b }",
+                 JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("overload with default param (existing has default)",
+                 "function f(a, b = 1) { return a + b }\nfunction f(a) { return a }",
+                 JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("overload no matching arity",
+                 "function f(a) { return a }\nfunction f(a, b, c) { return a + b + c }\nf(1, 2)",
+                 JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("overload named args rejected",
+                 "function f(a) { return a }\nfunction f(a, b) { return a + b }\nf(a = 1)",
+                 JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("const function cannot be overloaded",
+                 "const function f(a) { return a }\nfunction f(a, b) { return a + b }",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("rest param not last",
+                 "function f(...a, b) { return b }",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("rest param with default",
+                 "function f(...a = 1) { return a }",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("spread non-table in array",
+                 "x = [...42]",
+                 JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("spread non-table in call",
+                 "function f(a) { return a }\nf(...42)",
+                 JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("assign through optional chaining",
+                 "a = {}\na?.b = 1",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("non-optional step after non-nil optional",
+                 "u = { address: nil }\nx = u?.address.city",
+                 JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("tonumber invalid base",
+                 "x = tonumber('10', 1)",
+                 JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("unterminated template string",
+                 "x = `hello ${1 + 2",
+                 JUST_INTERPRET_COMPILE_ERROR);
+
+    printf("  [ok] 50 negative/error edge cases\n");
 }
 
 int main(void) {
@@ -117,6 +191,9 @@ int main(void) {
     run_script_expect_ok("tests/scripts/03_control_flow_match.jus", "ok-03");
     run_script_expect_ok("tests/scripts/04_tables_metatables.jus", "ok-04");
     run_script_expect_ok("tests/scripts/05_algorithms.jus", "ok-05");
+    run_script_expect_ok("tests/scripts/06_methods_and_named_args.jus", "ok-06");
+    run_script_expect_ok("tests/scripts/07_modern_syntax.jus", "ok-07");
+    run_script_expect_ok("tests/scripts/08_stdlib_and_primitives.jus", "ok-08");
     run_negative_tests();
 
     printf("[PASS] All JustScript (.jus) end-to-end & adversarial tests passed!\n");

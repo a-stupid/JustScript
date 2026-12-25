@@ -19,3 +19,7 @@
 - [08 — Task Library](docs/08-Task-Library.md)
 - [09 — Development Roadmap](docs/09-Roadmap.md)
 - [10 — Static Analyzer & LSP (`just-ls`)](docs/10-Analyzer-and-LSP.md)
+- [11 — Modern Syntax & Ergonomics (v1.1)](docs/11-Modern-Syntax-and-Ergonomics.md)
+- [12 — Standard Library & Primitive Methods](docs/12-Standard-Library-and-Primitive-Methods.md)
+- [13 — Runtime Debugging, Advanced Metatables & VM Optimization](docs/13-Runtime-Debugging-and-Optimization.md)
+- [14 — Embedding C API & Sandbox Safety](docs/14-Embedding-and-Sandbox-Safety.md)

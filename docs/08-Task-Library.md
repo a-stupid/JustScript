@@ -69,7 +69,7 @@ flowchart TD
 task = require("std/task")
 
 worker = task.spawn(function(name) {
-    for (local i = 1; i <= 3; i += 1) {
+    for i = 1, 3 {
         print(name .. " tick " .. i)
         task.wait(0.5)
     }

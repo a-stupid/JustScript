@@ -115,10 +115,10 @@ static void test_control_flow_and_match(void) {
     assert(JUST_IS_STRING(res));
     assert(strcmp(JUST_AS_CSTRING(res), "OK|Server Error|Other") == 0);
 
-    // Loops: while, do-while, for, break, continue.
+    // Loops: while, do-while, Luau-style numeric for, break, continue.
     const char* loops =
         "sum = 0\n"
-        "for (local i = 0; i < 10; i += 1) {\n"
+        "for i = 0, 9 {\n"
         "    if (i == 3) { continue }\n"
         "    if (i == 7) { break }\n"
         "    sum += i\n"
@@ -184,7 +184,7 @@ static void test_functions_closures_multireturn_and_for_in(void) {
         "    }\n"
         "}\n"
         "total = 0\n"
-        "for (i, sq in range_iter(4)) {\n"
+        "for i, sq in range_iter(4) {\n"
         "    total += sq\n" // 1 + 4 + 9 + 16 = 30
         "}\n"
         "total\n";

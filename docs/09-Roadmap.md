@@ -127,27 +127,81 @@ flowchart TD
 
 ---
 
-## Milestone 7 — `std/coroutine` & `std/task`
+## Milestone 7 — `std/coroutine` & `std/task` ✅
 > [!info] เป้าหมาย
 > รองรับ cooperative concurrency เต็มรูปแบบ ([[04-Coroutine-Library]], [[08-Task-Library]])
 
-- [ ] `std/coroutine`: `create`, `resume`, `yield`, `status`, `running`, `wrap`
-- [ ] Stackful thread switching บน `ObjThread` + trace ทุก coroutine ที่เข้าถึงได้ใน GC
-- [ ] `std/task`: `spawn`, `defer`, `wait`, `delay`, `cancel`
-- [ ] VM Event Loop (Ready Queue + Timer Queue + เพิ่มใน GC roots)
-- [ ] **Done when:** รัน generator ด้วย `coroutine`, รัน concurrent workers ด้วย `task.spawn` / `task.wait` / `task.delay` / `task.cancel` ผ่านทั้งหมด
+- [x] `std/coroutine`: `create`, `resume`, `yield`, `status`, `running`, `wrap`
+- [x] Stackful thread switching บน `ObjThread` + trace ทุก coroutine ที่เข้าถึงได้ใน GC
+- [x] `std/task`: `spawn`, `defer`, `wait`, `delay`, `cancel`
+- [x] VM Event Loop (Ready Queue + Timer Queue + เพิ่มใน GC roots)
+- [x] **Done when:** รัน generator ด้วย `coroutine`, รัน concurrent workers ด้วย `task.spawn` / `task.wait` / `task.delay` / `task.cancel` ผ่านทั้งหมด
 
 ---
 
-## Milestone 8 — CLI, REPL & Polish
+## Milestone 8 — CLI, REPL & Polish ✅
 > [!info] เป้าหมาย
 > ใช้งานจริงได้สะดวกจาก terminal พร้อมชุดเทสต์ครบทุกฟีเจอร์
 
-- [ ] CLI runner: `just <file.jus>`, `--disasm`, `--gc-stats`
-- [ ] Interactive REPL (รองรับ multi-line `{ }` และแสดงผลค่าที่ evaluate)
-- [ ] End-to-end test suite ใน `tests/*.jus`
-- [ ] **Future / Post-v1 Ideas:**
-  - Static Analyzer (`just check`) + **LSP Server (`just-ls`)** พร้อม Error-Tolerant Parser, Table/Metatable Inference และ Tree-sitter grammar ([[10-Analyzer-and-LSP]])
-  - อัปเกรด `Value` เป็น **64-bit NaN-boxing** เพื่อลดขนาด memory และเพิ่มความเร็ว
-  - อัปเกรด Tracing GC เป็น **Incremental Tri-color GC** (ลด pause time)
-  - สร้าง Package Manager สำหรับ bare package imports (เช่น `require("json")`)
+- [x] CLI runner: `just <file.jus>`, `-e`, `--root`, `--ast`, `--disasm`, `--gc-stats`
+- [x] Interactive REPL (รองรับ multi-line `{ }`, auto-print นิพจน์ และคำสั่ง `.help`/`.gc`/`.disasm`/`.ast`/`.exit`)
+- [x] End-to-end test suite ใน `tests/scripts/*.jus` และ `tests/test_*.c`
+- [x] จัดโครงสร้าง `src/` แบบ modular (`common`, `ast`, `bytecode`, `compiler`, `vm`, `require`, `stdlib`, `cli`) + Benchmark suite (`make bench`)
+
+---
+
+## Milestone 9 — Modern Syntax & Ergonomics (v1.1) ✅
+> [!info] เป้าหมาย
+> เติมไวยากรณ์ที่ทำให้เขียนสคริปต์จริงได้คล่องมือตาม [[11-Modern-Syntax-and-Ergonomics]]
+
+- [x] Built-in `tonumber(v [, base])`
+- [x] Variadic / Rest parameters (`function f(a, ...args)`) และ Spread (`...arr`, `...tbl`)
+- [x] `enum` (auto-increment & 64-bit bitflags → `const readonly` table พร้อม `__type = "Enum"`)
+- [x] Function Overloads อัตโนมัติ (ไม่ต้องมี keyword — แยกตามจำนวนพารามิเตอร์แบบ O(1) arity-only + variadic fallback)
+- [x] String Interpolation (`` `Hello ${name}` ``), Optional Chaining (`?.`), Nullish Coalescing (`??`) และ Short Lambda (`(x) => expr`)
+
+---
+
+## Milestone 10 — Expanded Standard Library & Primitive Methods ✅
+> [!info] เป้าหมาย
+> ขยาย `std/*` ให้พร้อมใช้งานจริงและรองรับ Primitive Methods ตาม [[12-Standard-Library-and-Primitive-Methods]]
+
+- [x] Primitive Methods: shared readonly metatables สำหรับ `string` (`"hi":upper()`) และ `number` (`(-5):abs()`)
+- [x] ขยาย `std/string` (`split`, `replace`, `find`, `repeat`, `reverse`, `byte`, `char`, `format`)
+- [x] ขยาย `std/table` (`sort`, `find`, `concat`, `clear`, `values`, `freeze`, `isfrozen`, `pack`, `unpack`)
+- [x] ขยาย `std/math` (`random`, `randomseed`, `lerp`, `sign`, `tan`, `atan2`, `log`, `exp`, `deg`, `rad`, `HUGE`, `E`)
+- [x] เพิ่ม `std/json` (`encode`, `decode`) และขยาย `std/os` (`args`, `time`, `date`, `exit`, `platform`) + `std/io` (`read_line`, `append_file`, `remove`, `list_dir`)
+
+---
+
+## Milestone 11 — Runtime Debugging & Advanced Metatables
+> [!info] เป้าหมาย
+> Debug สคริปต์หลายไฟล์ได้ง่ายและครบชุด metatable ตาม [[13-Runtime-Debugging-and-Optimization]]
+
+- [ ] Full Stack Trace พร้อมชื่อไฟล์ ชื่อฟังก์ชัน และเลขบรรทัดเมื่อเกิด runtime error
+- [ ] `std/debug` (`traceback`, `info`, `getmetatable`, `memory`)
+- [ ] Advanced Metatables: `__unm`, `__iter`, `__metatable` lock
+- [ ] Weak Tables (`__mode = "k" | "v" | "kv"`) ใน Tracing GC
+
+---
+
+## Milestone 12 — Embedding C API & Sandbox Safety
+> [!info] เป้าหมาย
+> Embed JustScript ลงในเกม, แอป หรือเซิร์ฟเวอร์ได้อย่างง่ายดายและปลอดภัยตาม [[14-Embedding-and-Sandbox-Safety]]
+
+- [ ] Public `include/justscript.h` Value/Handle API (`just_open`, `just_eval`, `just_call`, `just_call_method`, `just_bind`, `just_ref`/`just_unref`)
+- [ ] `JustUserdata` + `just_register_type()` (declaratively bind C/C++ objects + GC destructors)
+- [ ] Capability Sandbox (`just_config_sandbox()`, path-traversal jail, `on_require`/`on_print` hooks, `readonly_builtins`)
+- [ ] Execution Safety: `max_instructions`, `timeout_seconds`, `just_interrupt()`, `max_memory_bytes`, string/table/scheduler bomb guards, zero `exit()` + uncatchable `OOM`/`TIMEOUT`
+
+---
+
+## Milestone 13 — VM Performance Optimization & Tooling
+> [!info] เป้าหมาย
+> ยกระดับความเร็ว VM ให้เทียบชั้น/แซง Lua 5.1.5 พร้อมเครื่องมือพัฒนา ([[13-Runtime-Debugging-and-Optimization]], [[10-Analyzer-and-LSP]])
+
+- [ ] Fused `OP_FORPREP` + `OP_FORLOOP` (เร่ง numeric `for` loop)
+- [ ] Hybrid Array + Hash Table ใน `JustObjTable` (เร่ง integer-indexed tables)
+- [ ] Pre-interned Metamethod Keys (`vm->mm_keys[]`) + Computed-goto dispatch
+- [ ] 64-bit NaN-boxing สำหรับ `JustValue` (16B → 8B) + Incremental Tri-color GC
+- [ ] Static Analyzer (`just check`), LSP Server (`just-ls`), และ Package Manager สำหรับ bare packages

@@ -94,6 +94,39 @@ vec_mt.__index = function(self, key) {
 }
 ```
 
+### 3.1 Method Syntax (`:` และ `.`)
+
+รองรับการประกาศและเรียก method แบบ Lua บน Table + Metatable:
+
+```js
+Signal = {}
+Signal.__index = Signal
+
+function Signal.Once(self, cb) {
+    // ประกาศฟังก์ชันบน table ด้วย '.' (ต้องรับ self เอง)
+}
+
+function Signal:Connect(cb) {
+    // ประกาศ method ด้วย ':' (แทรกพารามิเตอร์ self ให้อัตโนมัติ)
+}
+
+sig:Connect(handler) // evaluate `sig` แค่ครั้งเดียว แล้วส่ง `sig` เป็น self
+```
+
+### 3.2 Default Parameters และ Named Arguments
+
+รองรับการกำหนดค่าเริ่มต้นให้พารามิเตอร์และเรียกส่งค่าตามชื่อพารามิเตอร์ด้วย `=` (ไม่ชนกับ `:` ของ method call):
+
+```js
+function greet(name = "Hello World", age = 0) {
+    return name .. " (" .. age .. ")"
+}
+
+greet()                        // "Hello World (0)"
+greet(age = 10)                // "Hello World (10)"
+greet(age = 20, name = "Alice") // "Alice (20)"
+```
+
 ---
 
 ## 4. Tables & Arrays
@@ -192,15 +225,24 @@ do {
     i -= 1
 } while (i > 0)
 
-// C-style for loop
-for (local i = 0; i < 10; i += 1) {
+// Luau-style numeric for loop (ไม่ต้องเขียน local หรือวงเล็บ, default step = 1)
+for i = 0, 9 {
     if (i == 3) { continue }
     if (i == 8) { break }
     print(i)
 }
 
-// Iterator for ... in loop (ใช้กับ pairs / ipairs / coroutine)
-for (k, v in pairs(user)) {
+// Numeric for แบบกำหนด step เอง (เช่น นับถอยหลังทีละ -2)
+for i = 10, 0, -2 {
+    print(i)
+}
+
+// Generic for ... in loop (รองรับ pairs / ipairs / coroutine และ iterate table ตรงๆ แบบ Luau)
+for k, v in pairs(user) {
+    print(k, v)
+}
+
+for k, v in user {
     print(k, v)
 }
 ```

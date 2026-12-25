@@ -83,7 +83,7 @@ print(coroutine.status(co))      // "dead"
 ```js
 function range(from, to) {
     return coroutine.wrap(function() {
-        for (local i = from; i <= to; i += 1) {
+        for i = from, to {
             coroutine.yield(i)
         }
     })

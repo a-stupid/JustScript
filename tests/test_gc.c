@@ -21,7 +21,7 @@ static void test_cyclic_tables_and_weak_strings(void) {
 
     const char* src =
         "before = collectgarbage()\n"
-        "for (local i = 0; i < 300; i += 1) {\n"
+        "for i = 0, 299 {\n"
         "    local a = { id: i, tag: 'temp_str_' .. i }\n"
         "    local b = { back: a }\n"
         "    a.other = b\n" // cycle a <-> b
@@ -83,7 +83,7 @@ static void test_gc_finalizer(void) {
         "        sum_ids += self.id\n"
         "    }\n"
         "}\n"
-        "for (local i = 1; i <= 5; i += 1) {\n"
+        "for i = 1, 5 {\n"
         "    local tmp = setmetatable({ id: i }, mt)\n"
         "}\n"
         "collectgarbage()\n" // triggers __gc for all 5 tables
@@ -108,7 +108,7 @@ static void test_auto_gc_under_heavy_allocation(void) {
 
     const char* src =
         "acc = 0\n"
-        "for (local i = 0; i < 4000; i += 1) {\n"
+        "for i = 0, 3999 {\n"
         "    local t = { a: i, b: i + 1, s: 'item_' .. i }\n"
         "    acc += t.a\n"
         "}\n"
