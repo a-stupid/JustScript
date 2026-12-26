@@ -24,7 +24,24 @@
 - [13 — Runtime Debugging, Advanced Metatables & VM Optimization](docs/13-Runtime-Debugging-and-Optimization.md)
 - [14 — Embedding C API & Sandbox Safety](docs/14-Embedding-and-Sandbox-Safety.md)
 
-## Build, Install & VS Code Extension
+## Quick Install (Copy & Paste — ไม่ต้อง clone repo)
+
+**macOS / Linux / MSYS2 / WSL:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/a-stupid/JustScript/main/scripts/install.sh | sh
+```
+
+ติดตั้งพร้อม **VS Code Extension (`.vsix`)** ในคำสั่งเดียว:
+```bash
+curl -fsSL https://raw.githubusercontent.com/a-stupid/JustScript/main/scripts/install.sh | sh -s -- --with-vsix
+```
+
+ถอนการติดตั้ง:
+```bash
+curl -fsSL https://raw.githubusercontent.com/a-stupid/JustScript/main/scripts/install.sh | sh -s -- --uninstall
+```
+
+## Build from Source, Install & VS Code Extension
 
 ```bash
 # Build & run all test suites
