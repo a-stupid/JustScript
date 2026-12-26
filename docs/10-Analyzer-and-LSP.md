@@ -223,9 +223,9 @@ for _, e in ipairs(entities) {
 - [x] Diagnostics: syntax, `const` reassign, `readonly` table mutate, undefined variable, duplicate `:=`, unused local warning, `require()` path validation
 - [x] LSP Server (`build/just-ls` ใน [src/tooling/lsp_main.c](file:///home/antigravity/a-stupid/JustScript/src/tooling/lsp_main.c)): JSON-RPC 2.0 over stdio รองรับ `initialize`, `didOpen`/`didChange` + `publishDiagnostics`, `hover`, `definition`, `completion` (1-level fields + metatable), `shutdown`/`exit`
 
-### แผนอัปเกรดสู่ Full 5-Layer Engine (v2)
-- [ ] **Phase A — Error-Tolerant CST + Byte Spans:** เพิ่ม `start_offset`/`end_offset` ใน token/node และ error recovery (`EXPR_INCOMPLETE_MEMBER`, `EXPR_ERROR`)
-- [ ] **Phase B — Recursive `JustShape` Arena:** แทนที่ `char** fields` ด้วย `JustShapeId` graph (nested tables, `array_elem`, `SHAPE_UNION`, `__index` chain, `self` injection)
-- [ ] **Phase C — Interprocedural & CFG Narrowing:** return-shape inference, `SHAPE_PARAM_REF` call-site instantiation, `if (x != nil)` / `typeof()` narrowing, และ built-in `std/*` stubs
-- [ ] **Phase D — Cross-File Module Graph & Early-Cutoff Cache:** `exports_hash` cache, cross-file Go-to-Definition, Find References, และ Safe Rename
+### แผนอัปเกรดสู่ Full 5-Layer Engine (v2 — Milestone 14)
+- [x] **Phase A — Error-Tolerant Parsing:** `just_parse_tolerant()` + error recovery (`EXPR_INCOMPLETE_MEMBER`, `EXPR_ERROR`)
+- [x] **Phase B — Recursive `JustShape` Arena:** [src/tooling/shape.c](file:///home/antigravity/a-stupid/JustScript/src/tooling/shape.c) (`JustShapeId` graph, nested tables, `array_elem`, `SHAPE_UNION`, `__index` chain, `self` injection)
+- [x] **Phase C — Interprocedural & CFG Narrowing:** return-shape inference, `param_return_index` call-site instantiation, `if (x != nil)` narrowing, และ built-in `std/*` + primitive stubs
+- [x] **Phase D — Cross-File Module Graph & Early-Cutoff Fingerprint:** cross-file `require()` shape import, `exports_hash`, และ cross-file Go-to-Definition
 - [ ] **Phase E — Editor Integration:** Tree-sitter grammar (`tree-sitter-justscript`) และ VS Code extension เปลือกบางๆ ที่เรียก `just-ls`

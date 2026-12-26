@@ -658,7 +658,7 @@ static JustCallArg* parse_call_args(Parser* p, size_t* out_count) {
 
 static JustExpr* parse_call(Parser* p) {
     JustExpr* expr = parse_primary(p);
-    while (!p->result.had_error) {
+    while (p->tolerant ? !p->stmt_errored : !p->result.had_error) {
         if (just_parser_match(p, TOK_LPAREN)) {
             int line = p->previous.line;
             size_t arg_count = 0;
@@ -699,8 +699,20 @@ static JustExpr* parse_call(Parser* p) {
             call->as.call.is_optional = false;
             call->as.call.method_name = method_name;
             expr = call;
+        } else if (p->tolerant && p->ternary_then_depth == 0 && just_parser_match(p, TOK_COLON)) {
+            int line = p->previous.line;
+            int col = p->previous.column;
+            just_parser_error_at(p, p->current, "Expected method name after ':'.");
+            JustExpr* inc = JUST_ARENA_NEW(p->arena, JustExpr);
+            inc->kind = EXPR_INCOMPLETE_MEMBER;
+            inc->line = line;
+            inc->as.incomplete_member.object = expr;
+            inc->as.incomplete_member.is_colon = true;
+            inc->as.incomplete_member.column = col;
+            return inc;
         } else if (just_parser_match(p, TOK_QUESTION_DOT)) {
             int line = p->previous.line;
+            int col = p->previous.column;
             if (just_parser_match(p, TOK_LBRACKET)) {
                 JustExpr* key = just_parse_expression(p);
                 just_parser_consume(p, TOK_RBRACKET, "Expected ']' after optional index expression.");
@@ -725,6 +737,15 @@ static JustExpr* parse_call(Parser* p) {
                 call->as.call.is_optional = true;
                 call->as.call.method_name = (JustIdent){0};
                 expr = call;
+            } else if (p->tolerant && (!just_parser_check(p, TOK_IDENT) || p->current.line > line)) {
+                just_parser_error_at(p, p->current, "Expected property name after '?.'.");
+                JustExpr* inc = JUST_ARENA_NEW(p->arena, JustExpr);
+                inc->kind = EXPR_INCOMPLETE_MEMBER;
+                inc->line = line;
+                inc->as.incomplete_member.object = expr;
+                inc->as.incomplete_member.is_colon = false;
+                inc->as.incomplete_member.column = col;
+                return inc;
             } else {
                 just_parser_consume(p, TOK_IDENT, "Expected property name, '[', or '(' after '?.'.");
                 JustExpr* key = just_parse_make_string_expr(p, p->previous.start, p->previous.length, p->previous.line);
@@ -738,6 +759,17 @@ static JustExpr* parse_call(Parser* p) {
             }
         } else if (just_parser_match(p, TOK_DOT)) {
             int line = p->previous.line;
+            int col = p->previous.column;
+            if (p->tolerant && (!just_parser_check(p, TOK_IDENT) || p->current.line > line)) {
+                just_parser_error_at(p, p->current, "Expected property name after '.'.");
+                JustExpr* inc = JUST_ARENA_NEW(p->arena, JustExpr);
+                inc->kind = EXPR_INCOMPLETE_MEMBER;
+                inc->line = line;
+                inc->as.incomplete_member.object = expr;
+                inc->as.incomplete_member.is_colon = false;
+                inc->as.incomplete_member.column = col;
+                return inc;
+            }
             just_parser_consume(p, TOK_IDENT, "Expected property name after '.'.");
             JustExpr* key = just_parse_make_string_expr(p, p->previous.start, p->previous.length, p->previous.line);
             JustExpr* idx = JUST_ARENA_NEW(p->arena, JustExpr);

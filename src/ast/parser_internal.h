@@ -21,6 +21,8 @@ typedef struct {
     JustToken next;
     int ternary_then_depth;
     bool disallow_arrow_lambda;
+    bool tolerant;
+    bool stmt_errored;
     JustParseResult result;
 } Parser;
 

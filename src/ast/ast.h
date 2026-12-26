@@ -70,6 +70,8 @@ typedef enum : uint8_t {
     EXPR_TABLE_LITERAL,
     EXPR_INDEX,
     EXPR_SET_INDEX,
+    EXPR_ERROR,
+    EXPR_INCOMPLETE_MEMBER,
 } JustExprKind;
 
 struct JustExpr {
@@ -144,6 +146,11 @@ struct JustExpr {
             JustExpr* key;
             JustExpr* value;
         } set_index;
+        struct {
+            JustExpr* object;
+            bool is_colon;
+            int column;
+        } incomplete_member;
     } as;
 };
 

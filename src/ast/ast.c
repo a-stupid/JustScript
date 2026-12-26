@@ -95,6 +95,13 @@ void just_ast_dump_expr(const JustExpr* expr, int indent) {
             just_ast_dump_expr(expr->as.set_index.key, indent + 1);
             just_ast_dump_expr(expr->as.set_index.value, indent + 1);
             break;
+        case EXPR_ERROR:
+            printf("Error\n");
+            break;
+        case EXPR_INCOMPLETE_MEMBER:
+            printf("IncompleteMember(%s)\n", expr->as.incomplete_member.is_colon ? ":" : ".");
+            just_ast_dump_expr(expr->as.incomplete_member.object, indent + 1);
+            break;
     }
 }
 

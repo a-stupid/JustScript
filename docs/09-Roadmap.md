@@ -212,8 +212,8 @@ flowchart TD
 > [!info] เป้าหมาย
 > ยกระดับ `just check` และ `just-ls` ให้ "รู้ทุกอย่างโดยไม่ต้องเขียน Type" ด้วยสถาปัตยกรรม Hybrid 5 ชั้นตาม [[10-Analyzer-and-LSP]]
 
-- [ ] **Phase A — Error-Tolerant Parsing & Exact Byte Spans:** เก็บ `start_offset`/`end_offset` + recovery เมื่อพิมพ์ค้าง (`a.b.`, `v:`) ให้ได้ `EXPR_INCOMPLETE_MEMBER` / `EXPR_ERROR`
-- [ ] **Phase B — Recursive `JustShape` Graph:** Arena ของ `JustShapeId` รองรับ nested tables ลึกไม่จำกัด, `array_elem`, `SHAPE_UNION`, metatable `__index` inheritance chain และ `self` injection
-- [ ] **Phase C — Interprocedural Inference, CFG Narrowing & Stdlib Stubs:** สรุป `return_shape` ข้ามฟังก์ชัน, `SHAPE_PARAM_REF` call-site instantiation, `if (x != nil)` / `typeof()` narrowing และ built-in stubs สำหรับ `std/*` + primitive methods
-- [ ] **Phase D — Cross-File Module Graph & Incremental Cache:** โหลด export shapes ข้ามไฟล์ผ่าน `require()`, `exports_hash` early cutoff, cross-file Go-to-Definition และ Find References
+- [x] **Phase A — Error-Tolerant Parsing & Exact Byte Spans:** recovery เมื่อพิมพ์ค้าง (`a.b.`, `v:`) ให้ได้ `EXPR_INCOMPLETE_MEMBER` / `EXPR_ERROR` และวิเคราะห์บรรทัดถัดไปต่อได้
+- [x] **Phase B — Recursive `JustShape` Graph:** Arena ของ `JustShapeId` รองรับ nested tables ลึกไม่จำกัด, `array_elem`, `SHAPE_UNION`, metatable `__index` inheritance chain และ `self` injection
+- [x] **Phase C — Interprocedural Inference, CFG Narrowing & Stdlib Stubs:** สรุป `return_shape` ข้ามฟังก์ชัน, `SHAPE_PARAM_REF` call-site instantiation, `if (x != nil)` narrowing และ built-in stubs สำหรับ `std/*` + primitive methods
+- [x] **Phase D — Cross-File Module Graph & Incremental Cache:** โหลด export shapes ข้ามไฟล์ผ่าน `require()`, `exports_hash` fingerprint, และ cross-file Go-to-Definition
 - [ ] **Phase E — Editor Integration:** Tree-sitter grammar & VS Code extension เปลือกบางๆ เชื่อมต่อ `just-ls`

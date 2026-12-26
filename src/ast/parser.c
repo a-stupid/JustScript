@@ -3,6 +3,7 @@
 #include <stdlib.h>
 
 void just_parser_error_at(Parser* p, JustToken token, const char* message) {
+    p->stmt_errored = true;
     if (p->result.had_error) {
         return;
     }
@@ -17,6 +18,42 @@ void just_parser_error_at(Parser* p, JustToken token, const char* message) {
         token.column,
         message
     );
+}
+
+static bool is_sync_token(JustTokenType type) {
+    switch (type) {
+        case TOK_FUNCTION:
+        case TOK_PUBLIC:
+        case TOK_CONST:
+        case TOK_READONLY:
+        case TOK_ENUM:
+        case TOK_IF:
+        case TOK_WHILE:
+        case TOK_DO:
+        case TOK_FOR:
+        case TOK_RETURN:
+        case TOK_BREAK:
+        case TOK_CONTINUE:
+        case TOK_RBRACE:
+        case TOK_SEMICOLON:
+        case TOK_EOF:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static void parser_synchronize(Parser* p, int err_line) {
+    while (!just_parser_check(p, TOK_EOF)) {
+        if (just_parser_check(p, TOK_SEMICOLON)) {
+            just_parser_advance(p);
+            return;
+        }
+        if (p->current.line > err_line || is_sync_token(p->current.type)) {
+            return;
+        }
+        just_parser_advance(p);
+    }
 }
 
 void just_parser_advance(Parser* p) {
@@ -38,22 +75,34 @@ JustStmt* just_parse_block(Parser* p) {
     block->line = line;
 
     JustStmt* tail = nullptr;
-    while (!just_parser_check(p, TOK_RBRACE) && !just_parser_check(p, TOK_EOF) && !p->result.had_error) {
+    while (!just_parser_check(p, TOK_RBRACE) && !just_parser_check(p, TOK_EOF) &&
+           (p->tolerant || !p->result.had_error)) {
         if (just_parser_match(p, TOK_SEMICOLON)) {
             continue;
         }
+        p->stmt_errored = false;
+        int start_line = p->current.line;
+        const char* start_ptr = p->current.start;
         JustStmt* s = just_parse_statement(p);
-        if (p->result.had_error || s == nullptr) {
+        if (s != nullptr) {
+            if (block->as.block.head == nullptr) {
+                block->as.block.head = s;
+                tail = s;
+            } else {
+                tail->next = s;
+                tail = s;
+            }
+            block->as.block.count++;
+        }
+        if (!p->tolerant && (p->result.had_error || s == nullptr)) {
             break;
         }
-        if (block->as.block.head == nullptr) {
-            block->as.block.head = s;
-            tail = s;
-        } else {
-            tail->next = s;
-            tail = s;
+        if (p->tolerant && (p->stmt_errored || s == nullptr)) {
+            if (p->current.start == start_ptr && !just_parser_check(p, TOK_EOF)) {
+                just_parser_advance(p);
+            }
+            parser_synchronize(p, start_line);
         }
-        block->as.block.count++;
     }
     just_parser_consume(p, TOK_RBRACE, "Expected '}' after block.");
     return block;
@@ -519,10 +568,16 @@ JustStmt* just_parse_statement(Parser* p) {
     return stmt;
 }
 
-JustParseResult just_parse(const char* source, JustArena* arena, JustProgram* out_program) {
+static JustParseResult parse_impl(
+    const char* source,
+    JustArena* arena,
+    JustProgram* out_program,
+    bool tolerant
+) {
     Parser p = {0};
     just_lexer_init(&p.lexer, source);
     p.arena = arena;
+    p.tolerant = tolerant;
 
     out_program->head = nullptr;
     out_program->tail = nullptr;
@@ -532,27 +587,48 @@ JustParseResult just_parse(const char* source, JustArena* arena, JustProgram* ou
     p.current = just_lexer_next(&p.lexer);
     if (p.current.type == TOK_ERROR) {
         just_parser_error_at(&p, p.current, p.current.start);
-        return p.result;
+        if (!tolerant) {
+            return p.result;
+        }
     }
     p.next = (p.current.type != TOK_EOF) ? just_lexer_next(&p.lexer) : p.current;
 
-    while (!just_parser_check(&p, TOK_EOF) && !p.result.had_error) {
+    while (!just_parser_check(&p, TOK_EOF) && (tolerant || !p.result.had_error)) {
         if (just_parser_match(&p, TOK_SEMICOLON)) {
             continue;
         }
+        p.stmt_errored = false;
+        int start_line = p.current.line;
+        const char* start_ptr = p.current.start;
         JustStmt* stmt = just_parse_statement(&p);
-        if (p.result.had_error || stmt == nullptr) {
+        if (stmt != nullptr) {
+            if (out_program->head == nullptr) {
+                out_program->head = stmt;
+                out_program->tail = stmt;
+            } else {
+                out_program->tail->next = stmt;
+                out_program->tail = stmt;
+            }
+            out_program->count++;
+        }
+        if (!tolerant && (p.result.had_error || stmt == nullptr)) {
             break;
         }
-        if (out_program->head == nullptr) {
-            out_program->head = stmt;
-            out_program->tail = stmt;
-        } else {
-            out_program->tail->next = stmt;
-            out_program->tail = stmt;
+        if (tolerant && (p.stmt_errored || stmt == nullptr)) {
+            if (p.current.start == start_ptr && !just_parser_check(&p, TOK_EOF)) {
+                just_parser_advance(&p);
+            }
+            parser_synchronize(&p, start_line);
         }
-        out_program->count++;
     }
 
     return p.result;
+}
+
+JustParseResult just_parse(const char* source, JustArena* arena, JustProgram* out_program) {
+    return parse_impl(source, arena, out_program, false);
+}
+
+JustParseResult just_parse_tolerant(const char* source, JustArena* arena, JustProgram* out_program) {
+    return parse_impl(source, arena, out_program, true);
 }

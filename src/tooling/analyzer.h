@@ -2,6 +2,7 @@
 #define JUST_ANALYZER_H
 
 #include "common.h"
+#include "shape.h"
 
 typedef enum : uint8_t {
     JUST_DIAG_ERROR = 1,
@@ -29,14 +30,20 @@ typedef struct {
     int scope_depth;
     int ref_count;
     bool is_readonly_table;
-    char** fields;
-    size_t field_count;
-    size_t field_capacity;
-    char* metatable_name; // e.g. from setmetatable(t, mt)
-    char* type_hint;      // e.g. __type = "Vec2" or "number"/"string"/"table"/"function"/"Enum"
+    JustShapeId shape;
+    char* def_file; // Optional: external file if imported
 } JustAnalyzedSymbol;
 
 typedef struct {
+    int line;
+    int column;
+    bool is_colon;
+    JustShapeId receiver_shape;
+} JustIncompleteSite;
+
+typedef struct {
+    JustShapeArena shapes;
+
     JustDiagnostic* diags;
     size_t diag_count;
     size_t diag_capacity;
@@ -46,13 +53,19 @@ typedef struct {
     JustAnalyzedSymbol* symbols;
     size_t symbol_count;
     size_t symbol_capacity;
+
+    JustIncompleteSite* incomplete_sites;
+    size_t incomplete_count;
+    size_t incomplete_capacity;
+
+    JustShapeId exports_shape;
+    uint64_t exports_hash;
 } JustAnalysisResult;
 
 void just_analysis_init(JustAnalysisResult* res);
 void just_analysis_free(JustAnalysisResult* res);
 
-// Analyzes JustScript source code using the shared Lexer + Parser + AST.
-// `file_path` and `project_root` are optional (used to validate `require(...)` paths).
+// Analyzes JustScript source code using the tolerant parser + 5-layer shape/module engine.
 void just_analyze_source(
     const char* source,
     const char* file_path,
@@ -64,6 +77,15 @@ void just_analyze_source(
 [[nodiscard]] const JustAnalyzedSymbol* just_analysis_find_symbol(
     const JustAnalysisResult* res,
     const char* name
+);
+
+// Resolves a dotted/indexed expression chain like "game.world.players[0].stats" to its JustShapeId,
+// optionally returning the definition file and line of the final member.
+[[nodiscard]] JustShapeId just_analysis_resolve_chain(
+    const JustAnalysisResult* res,
+    const char* chain_text,
+    const char** out_def_file,
+    int* out_def_line
 );
 
 // Runs `just check` on one or more file/directory paths. Returns 0 if 0 errors, 1 otherwise.

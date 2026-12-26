@@ -22,40 +22,133 @@ static void test_nan_boxing_size(void) {
     printf("  [ok] 64-bit NaN-boxing (sizeof(JustValue) == 8)\n");
 }
 
-static void test_analyzer_diagnostics_and_shapes(void) {
-    // 1. Clean code with table shape + metatable tracking
-    const char* clean_src =
+static void test_recursive_shapes_interprocedural_and_narrowing(void) {
+    const char* src =
         "math := require('std/math')\n"
+        "tbl := require('std/table')\n"
         "vec_mt := {}\n"
         "vec_mt.__type = 'Vec2'\n"
         "vec_mt.__index = vec_mt\n"
         "function vec_mt:len_sq() { return self.x * self.x + self.y * self.y }\n"
-        "v := setmetatable({ x: 3, y: 4 }, vec_mt)\n"
-        "ok1, _ := pcall(function() { return math.sqrt(v:len_sq()) })\n"
-        "ok2, _ := pcall(function() { return ok1 })\n"
-        "print(ok2)\n";
+        "function make_vec(x, y) { return setmetatable({ x: x, y: y }, vec_mt) }\n"
+        "game := {\n"
+        "    world: {\n"
+        "        players: [\n"
+        "            { name: 'Hero', pos: make_vec(3, 4), stats: { hp: 100, buffs: [{ id: 'haste', sec: 5 }] } }\n"
+        "        ]\n"
+        "    }\n"
+        "}\n"
+        "p := game.world.players[0]\n"
+        "cloned := tbl.clone(p)\n"
+        "for _, b in ipairs(p.stats.buffs) {\n"
+        "    print(b.id, b.sec)\n"
+        "}\n"
+        "maybe := nil\n"
+        "maybe = { ok: true }\n"
+        "if (maybe != nil) {\n"
+        "    print(maybe.ok)\n"
+        "}\n"
+        "print(math.lerp(0, 10, 0.5), cloned.stats.hp)\n";
 
     JustAnalysisResult res;
-    just_analyze_source(clean_src, nullptr, nullptr, &res);
+    just_analyze_source(src, nullptr, nullptr, &res);
     assert(res.error_count == 0);
     assert(res.warning_count == 0);
 
-    const JustAnalyzedSymbol* sym_v = just_analysis_find_symbol(&res, "v");
-    assert(sym_v != nullptr);
-    assert(sym_v->field_count == 2);
-    assert(sym_v->metatable_name != nullptr && strcmp(sym_v->metatable_name, "vec_mt") == 0);
+    // 1. Deep 5-level nested table + array element resolution
+    JustShapeId id_shape = just_analysis_resolve_chain(
+        &res, "game.world.players[0].stats.buffs[0].id", nullptr, nullptr
+    );
+    assert(id_shape == res.shapes.string_id);
 
-    const JustAnalyzedSymbol* sym_mt = just_analysis_find_symbol(&res, "vec_mt");
-    assert(sym_mt != nullptr);
-    assert(sym_mt->type_hint != nullptr && strcmp(sym_mt->type_hint, "Vec2") == 0);
+    JustShapeId sec_shape = just_analysis_resolve_chain(
+        &res, "game.world.players[0].stats.buffs[0].sec", nullptr, nullptr
+    );
+    assert(sec_shape == res.shapes.number_id);
+
+    // 2. Interprocedural factory return shape + metatable method lookup
+    JustShapeId pos_shape = just_analysis_resolve_chain(&res, "p.pos", nullptr, nullptr);
+    char pos_fmt[256];
+    just_shape_format(&res.shapes, pos_shape, pos_fmt, sizeof(pos_fmt), 0);
+    assert(strstr(pos_fmt, "Vec2") != nullptr);
+
+    JustCompletionItem items[32];
+    size_t mcount = just_shape_collect_completions(&res.shapes, pos_shape, true, items, 32);
     bool has_len_sq = false;
-    for (size_t i = 0; i < sym_mt->field_count; i++) {
-        if (strcmp(sym_mt->fields[i], "len_sq") == 0) has_len_sq = true;
+    for (size_t i = 0; i < mcount; i++) {
+        if (strcmp(items[i].label, "len_sq") == 0) has_len_sq = true;
     }
     assert(has_len_sq);
+    just_completion_items_free(items, mcount);
+
+    // 3. Call-site instantiation (`tbl.clone(p)` preserves nested shape of `p`)
+    JustShapeId cloned_hp = just_analysis_resolve_chain(&res, "cloned.stats.hp", nullptr, nullptr);
+    assert(cloned_hp == res.shapes.number_id);
+
+    // 4. Built-in std/math shape
+    JustShapeId lerp_s = just_analysis_resolve_chain(&res, "math.lerp", nullptr, nullptr);
+    assert(lerp_s != JUST_SHAPE_UNKNOWN && res.shapes.items[lerp_s].kind == SHAPE_FUNCTION);
+
+    // 5. String primitive methods via `p.name`
+    JustShapeId name_s = just_analysis_resolve_chain(&res, "p.name", nullptr, nullptr);
+    size_t smcount = just_shape_collect_completions(&res.shapes, name_s, true, items, 32);
+    bool has_upper = false;
+    for (size_t i = 0; i < smcount; i++) {
+        if (strcmp(items[i].label, "upper") == 0) has_upper = true;
+    }
+    assert(has_upper);
+    just_completion_items_free(items, smcount);
+
+    just_analysis_free(&res);
+    printf("  [ok] 5-level nested shapes, interprocedural returns, call-site clone & stdlib stubs\n");
+}
+
+static void test_tolerant_parser_and_cross_file_require(void) {
+    // 1. Mid-typing `game.stats.` should STILL recover and record incomplete site with exact shape!
+    const char* partial_src =
+        "game := { stats: { hp: 100, mp: 50 } }\n"
+        "game.stats.\n"
+        "after_var := 42\n"
+        "print(after_var)\n";
+
+    JustAnalysisResult res;
+    just_analyze_source(partial_src, nullptr, nullptr, &res);
+    assert(res.error_count >= 1); // syntax error reported
+    assert(res.incomplete_count >= 1);
+    assert(res.incomplete_sites[0].line == 2);
+    assert(res.incomplete_sites[0].receiver_shape != JUST_SHAPE_UNKNOWN);
+    // Later lines were STILL parsed and analyzed!
+    const JustAnalyzedSymbol* after = just_analysis_find_symbol(&res, "after_var");
+    assert(after != nullptr && after->shape == res.shapes.number_id);
+
+    JustCompletionItem items[32];
+    size_t n = just_shape_collect_completions(&res.shapes, res.incomplete_sites[0].receiver_shape, false, items, 32);
+    bool has_hp = false, has_mp = false;
+    for (size_t i = 0; i < n; i++) {
+        if (strcmp(items[i].label, "hp") == 0) has_hp = true;
+        if (strcmp(items[i].label, "mp") == 0) has_mp = true;
+    }
+    assert(has_hp && has_mp);
+    just_completion_items_free(items, n);
     just_analysis_free(&res);
 
-    // 2. Error detection: const reassign, readonly mutate, undefined var, duplicate :=, unused var, bad std
+    // 2. Cross-file require("./vec") + exports_hash
+    const char* cross_src =
+        "vec := require('./vec')\n"
+        "public v := vec.Vec(3, 4)\n"
+        "print(v)\n";
+    just_analyze_source(cross_src, "tests/modules/main.jus", "tests/modules", &res);
+    assert(res.error_count == 0);
+    assert(res.exports_hash != 0);
+    const char* def_file = nullptr;
+    int def_line = 0;
+    JustShapeId vec_fn = just_analysis_resolve_chain(&res, "vec.Vec", &def_file, &def_line);
+    assert(vec_fn != JUST_SHAPE_UNKNOWN);
+    assert(def_file != nullptr && strstr(def_file, "vec.jus") != nullptr);
+    assert(def_line > 0);
+    just_analysis_free(&res);
+
+    // 3. Diagnostics check (const, readonly, undefined, duplicate :=, unused var, bad std)
     const char* bad_src =
         "const PI = 3.14\n"
         "PI = 4\n"
@@ -70,21 +163,18 @@ static void test_analyzer_diagnostics_and_shapes(void) {
         "    return a\n"
         "}\n"
         "print(bad, f())\n";
-
     just_analyze_source(bad_src, nullptr, nullptr, &res);
     assert(res.error_count >= 5);
     assert(res.warning_count >= 1);
     just_analysis_free(&res);
 
-    printf("  [ok] Static analyzer diagnostics, shapes & metatable tracking\n");
+    printf("  [ok] Error-tolerant parsing, cross-file require() graph & diagnostics\n");
 }
 
 static void test_just_check_cli(void) {
-    // Check all real benchmark scripts (should pass with 0 errors)
     int rc = system("./build/just check bench > /dev/null 2>&1");
     assert(WIFEXITED(rc) && WEXITSTATUS(rc) == 0);
 
-    // Check a broken temp file (should fail with exit code 1)
     const char* tmp_path = "/tmp/just_check_bad_test.jus";
     FILE* f = fopen(tmp_path, "wb");
     assert(f != nullptr);
@@ -112,15 +202,17 @@ static void test_just_ls_protocol(void) {
 
     send_lsp_msg(in, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"processId\":null,\"rootUri\":null,\"capabilities\":{}}}");
     send_lsp_msg(in, "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}");
+    // Notice line 4 is mid-typing `game.world.players[0].stats.` (incomplete syntax!)
     send_lsp_msg(
         in,
         "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{"
         "\"uri\":\"file:///tmp/demo.jus\",\"languageId\":\"justscript\",\"version\":1,"
-        "\"text\":\"vec_mt := {}\\nvec_mt.__type = \\\"Vec2\\\"\\nfunction vec_mt:dot(o) { return self.x * o.x }\\nv := setmetatable({ x: 1, y: 2 }, vec_mt)\\nprint(v.x)\\n\"}}}"
+        "\"text\":\"vec_mt := {}\\nvec_mt.__type = \\\"Vec2\\\"\\nfunction vec_mt:dot(o) { return self.x * o.x }\\nv := setmetatable({ x: 1, y: 2 }, vec_mt)\\ngame := { world: { players: [{ stats: { hp: 100, mp: 50 } }] } }\\ngame.world.players[0].stats.\\n\"}}}"
     );
     send_lsp_msg(in, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/hover\",\"params\":{\"textDocument\":{\"uri\":\"file:///tmp/demo.jus\"},\"position\":{\"line\":3,\"character\":0}}}");
-    send_lsp_msg(in, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"file:///tmp/demo.jus\"},\"position\":{\"line\":4,\"character\":6}}}");
-    send_lsp_msg(in, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"textDocument/completion\",\"params\":{\"textDocument\":{\"uri\":\"file:///tmp/demo.jus\"},\"position\":{\"line\":4,\"character\":8}}}");
+    send_lsp_msg(in, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/definition\",\"params\":{\"textDocument\":{\"uri\":\"file:///tmp/demo.jus\"},\"position\":{\"line\":3,\"character\":0}}}");
+    // Mid-typing nested completion on line 5 (`game.world.players[0].stats.`)!
+    send_lsp_msg(in, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"textDocument/completion\",\"params\":{\"textDocument\":{\"uri\":\"file:///tmp/demo.jus\"},\"position\":{\"line\":5,\"character\":28}}}");
     send_lsp_msg(in, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"shutdown\",\"params\":null}");
     send_lsp_msg(in, "{\"jsonrpc\":\"2.0\",\"method\":\"exit\",\"params\":null}");
     fclose(in);
@@ -130,31 +222,32 @@ static void test_just_ls_protocol(void) {
 
     FILE* rf = fopen(resp_path, "rb");
     assert(rf != nullptr);
-    char buf[8192];
+    char buf[16384];
     size_t n = fread(buf, 1, sizeof(buf) - 1, rf);
     buf[n] = '\0';
     fclose(rf);
 
-    // Verify initialize response, publishDiagnostics, hover (Vec2), definition (line 3), and completion (x, y, dot)!
     assert(strstr(buf, "\"just-ls\"") != nullptr);
     assert(strstr(buf, "textDocument/publishDiagnostics") != nullptr);
     assert(strstr(buf, "Vec2") != nullptr);
     assert(strstr(buf, "\"line\":3") != nullptr);
-    assert(strstr(buf, "\"label\":\"dot\"") != nullptr);
+    assert(strstr(buf, "\"label\":\"hp\"") != nullptr);
+    assert(strstr(buf, "\"label\":\"mp\"") != nullptr);
     assert(strstr(buf, "\"id\":5") != nullptr);
 
     (void)remove(req_path);
     (void)remove(resp_path);
 
-    printf("  [ok] LSP server `just-ls` (initialize, diagnostics, hover, definition, completion, shutdown)\n");
+    printf("  [ok] LSP server `just-ls` (mid-typing nested completion, hover, definition, diagnostics)\n");
 }
 
 int main(void) {
-    printf("Running Milestone 13 Optimization & Tooling tests:\n");
+    printf("Running Milestones 13-14 Optimization & Hybrid 5-Layer Tooling tests:\n");
     test_nan_boxing_size();
-    test_analyzer_diagnostics_and_shapes();
+    test_recursive_shapes_interprocedural_and_narrowing();
+    test_tolerant_parser_and_cross_file_require();
     test_just_check_cli();
     test_just_ls_protocol();
-    printf("[PASS] All Milestone 13 Optimization & Tooling tests passed (C23).\n");
+    printf("[PASS] All Milestones 13-14 Optimization & Tooling tests passed (C23).\n");
     return 0;
 }

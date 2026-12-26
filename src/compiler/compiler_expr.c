@@ -447,6 +447,11 @@ void just_comp_expr(Compiler* c, const JustExpr* expr) {
                 just_comp_emit_byte(c, OP_SET_TABLE, expr->line);
             }
             break;
+
+        case EXPR_ERROR:
+        case EXPR_INCOMPLETE_MEMBER:
+            just_comp_error(c, expr->line, "Invalid syntax expression.");
+            break;
     }
 }
 

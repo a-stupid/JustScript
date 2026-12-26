@@ -13,5 +13,6 @@ typedef struct {
 } JustParseResult;
 
 [[nodiscard]] JustParseResult just_parse(const char* source, JustArena* arena, JustProgram* out_program);
+[[nodiscard]] JustParseResult just_parse_tolerant(const char* source, JustArena* arena, JustProgram* out_program);
 
 #endif // JUST_PARSER_H

@@ -49,7 +49,6 @@ static char* lsp_read_message(void) {
     return body;
 }
 
-// Minimal JSON string/int extraction helpers for LSP requests
 static const char* json_find_key(const char* json, const char* key) {
     char pat[128];
     snprintf(pat, sizeof(pat), "\"%s\"", key);
@@ -210,26 +209,39 @@ static bool is_ident_char(char c) {
     return isalnum((unsigned char)c) || c == '_';
 }
 
-static bool extract_word_at(const char* text, int line0, int col0, char* out, size_t out_size) {
-    if (text == nullptr || out_size == 0) return false;
+static bool is_chain_char(char c) {
+    return is_ident_char(c) || c == '.' || c == ':' || c == '[' || c == ']' || c == '?';
+}
+
+static const char* find_line_bounds(const char* text, int line0, const char** out_end) {
     const char* p = text;
-    int cur_line = 0;
-    while (*p != '\0' && cur_line < line0) {
-        if (*p == '\n') cur_line++;
+    int cur = 0;
+    while (*p != '\0' && cur < line0) {
+        if (*p == '\n') cur++;
         p++;
     }
-    const char* line_start = p;
-    const char* line_end = p;
-    while (*line_end != '\0' && *line_end != '\n') line_end++;
+    const char* end = p;
+    while (*end != '\0' && *end != '\n') end++;
+    *out_end = end;
+    return p;
+}
+
+// Extracts full chain ending at cursor, e.g. "game.world.players[0].stats"
+static bool extract_chain_at(const char* text, int line0, int col0, char* out, size_t out_size) {
+    if (text == nullptr || out_size == 0) return false;
+    const char* line_end = nullptr;
+    const char* line_start = find_line_bounds(text, line0, &line_end);
     int line_len = (int)(line_end - line_start);
     if (col0 > line_len) col0 = line_len;
     if (col0 < 0) col0 = 0;
 
-    int start = col0;
-    while (start > 0 && is_ident_char(line_start[start - 1])) start--;
     int end = col0;
     while (end < line_len && is_ident_char(line_start[end])) end++;
+    int start = end;
+    while (start > 0 && is_chain_char(line_start[start - 1])) start--;
+    while (start < end && !is_ident_char(line_start[start])) start++;
     if (end <= start) return false;
+
     size_t len = (size_t)(end - start);
     if (len >= out_size) len = out_size - 1;
     memcpy(out, line_start + start, len);
@@ -237,17 +249,17 @@ static bool extract_word_at(const char* text, int line0, int col0, char* out, si
     return true;
 }
 
-static bool extract_dot_receiver(const char* text, int line0, int col0, char* out, size_t out_size) {
+static bool extract_dot_chain_before(
+    const char* text,
+    int line0,
+    int col0,
+    char* out,
+    size_t out_size,
+    bool* out_is_colon
+) {
     if (text == nullptr || out_size == 0) return false;
-    const char* p = text;
-    int cur_line = 0;
-    while (*p != '\0' && cur_line < line0) {
-        if (*p == '\n') cur_line++;
-        p++;
-    }
-    const char* line_start = p;
-    const char* line_end = p;
-    while (*line_end != '\0' && *line_end != '\n') line_end++;
+    const char* line_end = nullptr;
+    const char* line_start = find_line_bounds(text, line0, &line_end);
     int line_len = (int)(line_end - line_start);
     if (col0 > line_len) col0 = line_len;
 
@@ -256,10 +268,14 @@ static bool extract_dot_receiver(const char* text, int line0, int col0, char* ou
     if (pos == 0 || (line_start[pos - 1] != '.' && line_start[pos - 1] != ':')) {
         return false;
     }
+    *out_is_colon = (line_start[pos - 1] == ':');
     int end = pos - 1;
+    if (end > 0 && line_start[end - 1] == '?') end--;
     int start = end;
-    while (start > 0 && is_ident_char(line_start[start - 1])) start--;
+    while (start > 0 && is_chain_char(line_start[start - 1])) start--;
+    while (start < end && !is_ident_char(line_start[start])) start++;
     if (end <= start) return false;
+
     size_t len = (size_t)(end - start);
     if (len >= out_size) len = out_size - 1;
     memcpy(out, line_start + start, len);
@@ -277,53 +293,37 @@ static void handle_hover(int id, const char* msg) {
     LspDocument* doc = uri != nullptr ? find_or_create_doc(uri) : nullptr;
     free(uri);
 
-    char word[128];
-    if (doc == nullptr || !extract_word_at(doc->text, line0, col0, word, sizeof(word))) {
+    char chain[256];
+    if (doc == nullptr || !extract_chain_at(doc->text, line0, col0, chain, sizeof(chain))) {
         char resp[128];
         snprintf(resp, sizeof(resp), "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":null}", id);
         lsp_send_json(resp);
         return;
     }
 
-    const JustAnalyzedSymbol* sym = just_analysis_find_symbol(&doc->analysis, word);
-    if (sym == nullptr) {
+    JustShapeId sid = just_analysis_resolve_chain(&doc->analysis, chain, nullptr, nullptr);
+    const JustAnalyzedSymbol* sym = just_analysis_find_symbol(&doc->analysis, chain);
+    if (sid == JUST_SHAPE_UNKNOWN && sym == nullptr) {
         char resp[128];
         snprintf(resp, sizeof(resp), "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":null}", id);
         lsp_send_json(resp);
         return;
     }
+
+    char shape_buf[512];
+    just_shape_format(&doc->analysis.shapes, sid, shape_buf, sizeof(shape_buf), 0);
 
     StrBuf md = {0};
     sb_append(&md, "```justscript\n");
-    if (sym->modifiers & JUST_MOD_PUBLIC) sb_append(&md, "public ");
-    if (sym->modifiers & JUST_MOD_CONST) sb_append(&md, "const ");
-    if (sym->modifiers & JUST_MOD_READONLY) sb_append(&md, "readonly ");
-    if (sym->kind == JUST_SYM_FUNCTION) {
-        sb_append(&md, "function ");
-    } else if (sym->kind == JUST_SYM_ENUM) {
-        sb_append(&md, "enum ");
+    if (sym != nullptr) {
+        if (sym->modifiers & JUST_MOD_PUBLIC) sb_append(&md, "public ");
+        if (sym->modifiers & JUST_MOD_CONST) sb_append(&md, "const ");
+        if (sym->modifiers & JUST_MOD_READONLY) sb_append(&md, "readonly ");
+        if (sym->kind == JUST_SYM_ENUM) sb_append(&md, "enum ");
     }
-    sb_append(&md, sym->name);
-    if (sym->type_hint != nullptr) {
-        sb_append(&md, ": ");
-        sb_append(&md, sym->type_hint);
-    }
-    if (sym->metatable_name != nullptr) {
-        const JustAnalyzedSymbol* mt = just_analysis_find_symbol(&doc->analysis, sym->metatable_name);
-        if (mt != nullptr && mt->type_hint != nullptr) {
-            sb_append(&md, " (");
-            sb_append(&md, mt->type_hint);
-            sb_append(&md, ")");
-        }
-    }
-    if (sym->field_count > 0) {
-        sb_append(&md, " { ");
-        for (size_t i = 0; i < sym->field_count; i++) {
-            if (i > 0) sb_append(&md, ", ");
-            sb_append(&md, sym->fields[i]);
-        }
-        sb_append(&md, " }");
-    }
+    sb_append(&md, chain);
+    sb_append(&md, ": ");
+    sb_append(&md, shape_buf);
     sb_append(&md, "\n```");
 
     StrBuf resp = {0};
@@ -345,8 +345,8 @@ static void handle_definition(int id, const char* msg) {
     (void)json_extract_int(msg, "character", &col0);
 
     LspDocument* doc = uri != nullptr ? find_or_create_doc(uri) : nullptr;
-    char word[128];
-    if (doc == nullptr || !extract_word_at(doc->text, line0, col0, word, sizeof(word))) {
+    char chain[256];
+    if (doc == nullptr || !extract_chain_at(doc->text, line0, col0, chain, sizeof(chain))) {
         free(uri);
         char resp[128];
         snprintf(resp, sizeof(resp), "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":null}", id);
@@ -354,8 +354,17 @@ static void handle_definition(int id, const char* msg) {
         return;
     }
 
-    const JustAnalyzedSymbol* sym = just_analysis_find_symbol(&doc->analysis, word);
-    if (sym == nullptr) {
+    const char* def_file = nullptr;
+    int def_line = 0;
+    (void)just_analysis_resolve_chain(&doc->analysis, chain, &def_file, &def_line);
+    if (def_line <= 0) {
+        const JustAnalyzedSymbol* sym = just_analysis_find_symbol(&doc->analysis, chain);
+        if (sym != nullptr) {
+            def_line = sym->line;
+            def_file = sym->def_file;
+        }
+    }
+    if (def_line <= 0) {
         free(uri);
         char resp[128];
         snprintf(resp, sizeof(resp), "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":null}", id);
@@ -363,19 +372,28 @@ static void handle_definition(int id, const char* msg) {
         return;
     }
 
-    int def_line = sym->line > 0 ? sym->line - 1 : 0;
+    char target_uri[1024];
+    if (def_file != nullptr && strncmp(def_file, "file://", 7) != 0) {
+        snprintf(target_uri, sizeof(target_uri), "file://%s", def_file);
+    } else if (def_file != nullptr) {
+        snprintf(target_uri, sizeof(target_uri), "%s", def_file);
+    } else {
+        snprintf(target_uri, sizeof(target_uri), "%s", uri);
+    }
+
+    int line_zero = def_line > 0 ? def_line - 1 : 0;
     StrBuf resp = {0};
     char hdr[128];
     snprintf(hdr, sizeof(hdr), "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":{\"uri\":", id);
     sb_append(&resp, hdr);
-    sb_append_json_str(&resp, uri);
+    sb_append_json_str(&resp, target_uri);
     char rng[160];
     snprintf(
         rng,
         sizeof(rng),
         ",\"range\":{\"start\":{\"line\":%d,\"character\":0},\"end\":{\"line\":%d,\"character\":0}}}}",
-        def_line,
-        def_line
+        line_zero,
+        line_zero
     );
     sb_append(&resp, rng);
     lsp_send_json(resp.data);
@@ -398,41 +416,61 @@ static void handle_completion(int id, const char* msg) {
     snprintf(hdr, sizeof(hdr), "{\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":[", id);
     sb_append(&resp, hdr);
 
-    size_t count = 0;
-    char recv[128];
-    if (doc != nullptr && extract_dot_receiver(doc->text, line0, col0, recv, sizeof(recv))) {
-        const JustAnalyzedSymbol* sym = just_analysis_find_symbol(&doc->analysis, recv);
-        if (sym != nullptr) {
-            for (size_t i = 0; i < sym->field_count; i++) {
-                if (count++ > 0) sb_append(&resp, ",");
-                sb_append(&resp, "{\"label\":");
-                sb_append_json_str(&resp, sym->fields[i]);
-                sb_append(&resp, ",\"kind\":5}");
-            }
-            if (sym->metatable_name != nullptr) {
-                const JustAnalyzedSymbol* mt = just_analysis_find_symbol(&doc->analysis, sym->metatable_name);
-                if (mt != nullptr) {
-                    for (size_t i = 0; i < mt->field_count; i++) {
-                        if (strncmp(mt->fields[i], "__", 2) == 0) continue;
-                        if (count++ > 0) sb_append(&resp, ",");
-                        sb_append(&resp, "{\"label\":");
-                        sb_append_json_str(&resp, mt->fields[i]);
-                        sb_append(&resp, ",\"kind\":2}");
-                    }
-                }
+    JustShapeId member_target = JUST_SHAPE_UNKNOWN;
+    bool only_methods = false;
+
+    // 1. First check tolerant-parser incomplete member sites on this line (works even mid-typing `a.b.c.`!)
+    if (doc != nullptr) {
+        int line1 = line0 + 1;
+        for (size_t i = 0; i < doc->analysis.incomplete_count; i++) {
+            const JustIncompleteSite* site = &doc->analysis.incomplete_sites[i];
+            if (site->line == line1 && site->receiver_shape != JUST_SHAPE_UNKNOWN) {
+                member_target = site->receiver_shape;
+                only_methods = site->is_colon;
+                break;
             }
         }
+    }
+
+    // 2. Fallback: resolve dotted/indexed chain before cursor on valid lines
+    char chain[256];
+    if (member_target == JUST_SHAPE_UNKNOWN && doc != nullptr &&
+        extract_dot_chain_before(doc->text, line0, col0, chain, sizeof(chain), &only_methods)) {
+        member_target = just_analysis_resolve_chain(&doc->analysis, chain, nullptr, nullptr);
+    }
+
+    if (doc != nullptr && member_target != JUST_SHAPE_UNKNOWN) {
+        JustCompletionItem items[128];
+        size_t n = just_shape_collect_completions(
+            &doc->analysis.shapes, member_target, only_methods, items, 128
+        );
+        for (size_t i = 0; i < n; i++) {
+            if (i > 0) sb_append(&resp, ",");
+            char kb[32];
+            sb_append(&resp, "{\"label\":");
+            sb_append_json_str(&resp, items[i].label);
+            snprintf(kb, sizeof(kb), ",\"kind\":%d,\"detail\":", items[i].lsp_kind);
+            sb_append(&resp, kb);
+            sb_append_json_str(&resp, items[i].detail != nullptr ? items[i].detail : "");
+            sb_append(&resp, "}");
+        }
+        just_completion_items_free(items, n);
     } else if (doc != nullptr) {
+        size_t count = 0;
         for (size_t i = 0; i < doc->analysis.symbol_count; i++) {
             const JustAnalyzedSymbol* sym = &doc->analysis.symbols[i];
             if (sym->name == nullptr) continue;
             if (count++ > 0) sb_append(&resp, ",");
             int kind = sym->kind == JUST_SYM_FUNCTION ? 3 : (sym->kind == JUST_SYM_ENUM ? 13 : 6);
-            char item[64];
+            char detail[128];
+            just_shape_format(&doc->analysis.shapes, sym->shape, detail, sizeof(detail), 0);
+            char kb[32];
             sb_append(&resp, "{\"label\":");
             sb_append_json_str(&resp, sym->name);
-            snprintf(item, sizeof(item), ",\"kind\":%d}", kind);
-            sb_append(&resp, item);
+            snprintf(kb, sizeof(kb), ",\"kind\":%d,\"detail\":", kind);
+            sb_append(&resp, kb);
+            sb_append_json_str(&resp, detail);
+            sb_append(&resp, "}");
         }
     }
 

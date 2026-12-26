@@ -72,6 +72,7 @@ API_SRCS := \
 	src/api/justscript.c
 
 TOOLING_SRCS := \
+	src/tooling/shape.c \
 	src/tooling/analyzer.c
 
 LSP_SRCS := \
