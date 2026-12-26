@@ -429,8 +429,127 @@ static void test_public_analyzer_c_api(void) {
     assert(n >= 2);
     just_analysis_free_completions(items, n);
 
+    // Document symbols enumeration
+    assert(just_analysis_symbol_count(a) >= 3);
+    bool saw_player = false;
+    for (size_t i = 0; i < just_analysis_symbol_count(a); i++) {
+        JustSymbolInfo sym;
+        assert(just_analysis_get_symbol(a, i, &sym));
+        if (strcmp(sym.name, "player") == 0 && sym.is_public) {
+            saw_player = true;
+        }
+    }
+    assert(saw_player);
+
     just_analysis_destroy(a);
-    printf("  [ok] Public Embedded Analyzer C API (diagnostics, hover, definition, completion)\n");
+    printf("  [ok] Public Embedded Analyzer C API (diagnostics, symbols, hover, definition, completion)\n");
+}
+
+static JustStatus host_double_val(JustCallContext* ctx) {
+    int* counter = (int*)just_get_userdata(ctx->vm);
+    if (counter != nullptr) (*counter)++;
+    double x = just_arg_opt_num(ctx, 0, 0.0);
+    return just_ok(ctx, just_num(x * 2.0));
+}
+
+static bool sum_table_cb(JustValue key, JustValue val, void* ud) {
+    (void)key;
+    double* sum = (double*)ud;
+    if (just_is_num(val)) *sum += just_as_num(val, 0.0);
+    return true;
+}
+
+static void test_extended_embedding_apis(void) {
+    assert(strcmp(just_version(), "0.1.0") == 0);
+
+    int host_counter = 0;
+    JustVMConfig cfg = just_config_sandbox();
+    cfg.userdata = &host_counter;
+    JustVM* vm = just_open(&cfg);
+    assert(vm != nullptr);
+    assert(just_get_userdata(vm) == &host_counter);
+
+    // 1. Register a native host module (works even in strict sandbox!)
+    JustValue mod = just_table(vm);
+    JustRef mod_ref = just_ref(vm, mod);
+    JustValue fn_val = just_new_fn(vm, "dbl", host_double_val);
+    assert(just_is_func(fn_val));
+    assert(just_table_set(vm, just_ref_get(vm, mod_ref), "dbl", fn_val));
+    assert(just_table_freeze(just_ref_get(vm, mod_ref)));
+    assert(just_table_is_frozen(just_ref_get(vm, mod_ref)));
+    assert(just_register_module(vm, "engine/math", just_ref_get(vm, mod_ref)));
+    just_unref(vm, mod_ref);
+
+    // 2. Precompile once & call multiple times
+    JustCallResult comp = just_compile(vm, "m := require('engine/math'); return m.dbl(21)", "compiled.jus");
+    assert(comp.ok && just_is_func(comp.value));
+    JustRef chunk_ref = just_ref(vm, comp.value);
+    for (int i = 0; i < 3; i++) {
+        JustCallResult r = just_call(vm, just_ref_get(vm, chunk_ref), 0, nullptr);
+        assert(r.ok && just_as_num(r.value, 0.0) == 42.0);
+    }
+    assert(host_counter == 3);
+    just_unref(vm, chunk_ref);
+
+    // 3. Binary-safe strings, typeof, equals, table len/count/delete/foreach & metatables
+    const char bin_data[5] = { 'a', '\0', 'b', 'c', '\0' };
+    JustValue bstr = just_str_len(vm, bin_data, 4);
+    size_t blen = 0;
+    const char* bptr = just_as_str_len(bstr, &blen);
+    assert(bptr != nullptr && blen == 4 && bptr[2] == 'b');
+    assert(just_equals(just_num(10.0), just_num(10.0)));
+    assert(!just_equals(just_num(10.0), just_num(11.0)));
+
+    JustValue tbl = just_table(vm);
+    JustRef tbl_ref = just_ref(vm, tbl);
+    assert(just_table_set_index(vm, just_ref_get(vm, tbl_ref), 0, just_num(10)));
+    assert(just_table_set_index(vm, just_ref_get(vm, tbl_ref), 1, just_num(20)));
+    assert(just_table_set(vm, just_ref_get(vm, tbl_ref), "extra", just_num(5)));
+    assert(just_table_set(vm, just_ref_get(vm, tbl_ref), "drop", just_num(99)));
+    assert(just_table_len(just_ref_get(vm, tbl_ref)) == 2);
+    assert(just_table_count(just_ref_get(vm, tbl_ref)) == 4);
+    assert(just_table_delete(vm, just_ref_get(vm, tbl_ref), "drop"));
+    assert(just_table_count(just_ref_get(vm, tbl_ref)) == 3);
+    double iter_sum = 0.0;
+    just_table_foreach(just_ref_get(vm, tbl_ref), sum_table_cb, &iter_sum);
+    assert(iter_sum == 35.0);
+
+    JustValue mt = just_table(vm);
+    JustRef mt_ref = just_ref(vm, mt);
+    assert(just_table_set(vm, just_ref_get(vm, mt_ref), "__type", just_str(vm, "CustomBox")));
+    assert(just_set_metatable(just_ref_get(vm, tbl_ref), just_ref_get(vm, mt_ref)));
+    assert(just_equals(just_get_metatable(just_ref_get(vm, tbl_ref)), just_ref_get(vm, mt_ref)));
+    assert(strcmp(just_typeof(vm, just_ref_get(vm, tbl_ref)), "CustomBox") == 0);
+    just_unref(vm, mt_ref);
+    just_unref(vm, tbl_ref);
+
+    // 4. GC stats & collect, interrupt clear, last_error, scheduler drain
+    JustGCStats st_before = just_gc_stats(vm);
+    assert(st_before.bytes_allocated > 0);
+    just_gc_collect(vm);
+    JustGCStats st_after = just_gc_stats(vm);
+    assert(st_after.collections > st_before.collections);
+
+    just_interrupt(vm);
+    just_clear_interrupt(vm);
+    JustCallResult ok_after = just_eval(vm, "return 7");
+    assert(ok_after.ok && just_as_num(ok_after.value, 0.0) == 7.0);
+
+    JustCallResult drain = just_scheduler_drain(vm);
+    assert(drain.ok && !just_scheduler_has_pending(vm));
+
+    // 5. Eval from file
+    const char* tmp_script = "/tmp/just_embed_eval_file.jus";
+    FILE* f = fopen(tmp_script, "wb");
+    assert(f != nullptr);
+    fprintf(f, "x := 100\nreturn x + 23\n");
+    fclose(f);
+    JustCallResult fr = just_eval_file(vm, tmp_script);
+    assert(fr.ok && just_as_num(fr.value, 0.0) == 123.0);
+    (void)remove(tmp_script);
+
+    just_close(vm);
+    printf("  [ok] Extended Embedding C API (modules, precompile, table foreach/mt, GC, scheduler, file)\n");
 }
 
 int main(void) {
@@ -440,6 +559,7 @@ int main(void) {
     test_capability_sandbox();
     test_execution_safety_limits();
     test_public_analyzer_c_api();
+    test_extended_embedding_apis();
     printf("[PASS] All Milestone 12 Embedding & Sandbox Safety tests passed (C23).\n");
     return 0;
 }

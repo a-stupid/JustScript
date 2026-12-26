@@ -93,17 +93,43 @@ typedef struct {
     void* userdata;
 } JustVMConfig;
 
+typedef struct {
+    size_t bytes_allocated;
+    size_t next_gc;
+    size_t collections;
+    size_t live_strings;
+} JustGCStats;
+
+typedef bool (*JustTableIterFn)(JustValue key, JustValue val, void* userdata);
+
 // ---------------------------------------------------------------------------
-// Lifecycle & Configuration
+// Lifecycle, Version & Configuration
 // ---------------------------------------------------------------------------
+const char*  just_version(void);
 JustVMConfig just_config_default(void);
 JustVMConfig just_config_sandbox(void);
 
 JustVM* just_open(const JustVMConfig* config);
 void    just_close(JustVM* vm);
 
+// Host userdata pointer attached to the VM (from config.userdata).
+void*       just_get_userdata(const JustVM* vm);
+void        just_set_userdata(JustVM* vm, void* userdata);
+const char* just_last_error(const JustVM* vm);
+void        just_set_args(JustVM* vm, int argc, char** argv);
+
 // Thread-safe atomic interrupt to cancel a running script from another thread.
 void    just_interrupt(JustVM* vm);
+void    just_clear_interrupt(JustVM* vm);
+
+// ---------------------------------------------------------------------------
+// Garbage Collector & Cooperative Task Scheduler
+// ---------------------------------------------------------------------------
+void           just_gc_collect(JustVM* vm);
+JustGCStats    just_gc_stats(const JustVM* vm);
+
+bool           just_scheduler_has_pending(const JustVM* vm);
+JustCallResult just_scheduler_drain(JustVM* vm);
 
 // ---------------------------------------------------------------------------
 // Value Construction & Safe Accessors
@@ -114,35 +140,53 @@ JustValue just_num(double n);
 JustValue just_str(JustVM* vm, const char* cstr);
 JustValue just_str_len(JustVM* vm, const char* chars, size_t len);
 JustValue just_table(JustVM* vm);
+JustValue just_new_fn(JustVM* vm, const char* name, JustHostFn fn);
 
 bool        just_is_nil(JustValue v);
 bool        just_is_bool(JustValue v);
 bool        just_is_num(JustValue v);
 bool        just_is_str(JustValue v);
 bool        just_is_table(JustValue v);
+bool        just_is_func(JustValue v);
+bool        just_is_thread(JustValue v);
 bool        just_is_userdata(JustValue v);
 
 bool        just_as_bool(JustValue v);
 double      just_as_num(JustValue v, double fallback);
 const char* just_as_str(JustValue v, const char* fallback);
+const char* just_as_str_len(JustValue v, size_t* out_len);
+const char* just_typeof(JustVM* vm, JustValue v);
+bool        just_equals(JustValue a, JustValue b);
 
 // ---------------------------------------------------------------------------
-// Globals, Tables & GC Pinning (No Stack Manipulation Required)
+// Globals, Tables, Metatables, Native Modules & GC Pinning
 // ---------------------------------------------------------------------------
 void      just_set_global(JustVM* vm, const char* name, JustValue value);
 JustValue just_get_global(JustVM* vm, const char* name);
 
+// Registers a pre-built module table so scripts can `require("<name>")` it.
+bool      just_register_module(JustVM* vm, const char* name, JustValue exports_table);
+
 bool      just_table_set(JustVM* vm, JustValue tbl, const char* key, JustValue val);
 JustValue just_table_get(JustVM* vm, JustValue tbl, const char* key);
+bool      just_table_delete(JustVM* vm, JustValue tbl, const char* key);
 bool      just_table_set_index(JustVM* vm, JustValue tbl, int64_t index, JustValue val);
 JustValue just_table_get_index(JustVM* vm, JustValue tbl, int64_t index);
+size_t    just_table_len(JustValue tbl);
+size_t    just_table_count(JustValue tbl);
+bool      just_table_freeze(JustValue tbl);
+bool      just_table_is_frozen(JustValue tbl);
+void      just_table_foreach(JustValue tbl, JustTableIterFn cb, void* userdata);
+
+bool      just_set_metatable(JustValue tbl, JustValue mt);
+JustValue just_get_metatable(JustValue tbl);
 
 JustRef   just_ref(JustVM* vm, JustValue val);
 JustValue just_ref_get(JustVM* vm, JustRef ref);
 void      just_unref(JustVM* vm, JustRef ref);
 
 // ---------------------------------------------------------------------------
-// Host Functions & Script Evaluation / Calls
+// Host Functions, Compilation & Script Evaluation / Calls
 // ---------------------------------------------------------------------------
 JustValue   just_arg(const JustCallContext* ctx, int index);
 double      just_arg_opt_num(const JustCallContext* ctx, int index, double fallback);
@@ -152,8 +196,10 @@ JustStatus  just_ok(JustCallContext* ctx, JustValue value);
 JustStatus  just_fail(JustCallContext* ctx, const char* fmt, ...);
 
 void           just_bind(JustVM* vm, const char* name, JustHostFn fn);
+JustCallResult just_compile(JustVM* vm, const char* source, const char* source_name);
 JustCallResult just_eval(JustVM* vm, const char* source);
 JustCallResult just_eval_named(JustVM* vm, const char* source, const char* source_name);
+JustCallResult just_eval_file(JustVM* vm, const char* file_path);
 JustCallResult just_call(JustVM* vm, JustValue fn, int argc, const JustValue* argv);
 JustCallResult just_call_method(
     JustVM* vm,
@@ -193,6 +239,16 @@ typedef struct {
 } JustLocationInfo;
 
 typedef struct {
+    const char* name;    // Valid until just_analysis_destroy()
+    int kind;            // 0=Variable, 1=Function, 2=Param, 3=Enum
+    int line;            // 1-based declaration line
+    int scope_depth;
+    bool is_public;
+    bool is_const;
+    bool is_readonly;
+} JustSymbolInfo;
+
+typedef struct {
     char* label;         // Owned by caller; free via just_analysis_free_completions()
     int kind;            // LSP CompletionItemKind (2=Method, 3=Function, 5=Field, 6=Variable, 13=Enum)
     char* detail;        // Inferred recursive shape string
@@ -205,6 +261,9 @@ size_t   just_analysis_error_count(const JustAnalysis* analysis);
 size_t   just_analysis_warning_count(const JustAnalysis* analysis);
 size_t   just_analysis_diag_count(const JustAnalysis* analysis);
 bool     just_analysis_get_diag(const JustAnalysis* analysis, size_t index, JustDiagInfo* out_diag);
+
+size_t   just_analysis_symbol_count(const JustAnalysis* analysis);
+bool     just_analysis_get_symbol(const JustAnalysis* analysis, size_t index, JustSymbolInfo* out_sym);
 
 // Formats the inferred recursive shape for `expr_chain` (e.g. "game.world.players[0].stats").
 bool     just_analysis_hover(

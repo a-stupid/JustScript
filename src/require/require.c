@@ -15,7 +15,21 @@ bool just_require(JustVM* vm, const char* specifier, JustValue* out_export) {
         return just_require_load_std(vm, specifier, out_export);
     }
 
-    // 2. Host virtual filesystem callback (`on_require`)
+    // 2. Host-registered native modules (`just_register_module`) or cached virtual modules
+    {
+        JustObjString* direct_key = just_string_from_cstr(&vm->heap, specifier);
+        JustValue direct_cached = JUST_NIL();
+        if (just_table_rawget(vm->modules, JUST_OBJ(direct_key), &direct_cached)) {
+            if (JUST_IS_TABLE(direct_cached) && JUST_AS_TABLE(direct_cached) == vm->loading_sentinel) {
+                just_vm_runtime_error(vm, "Circular require detected for '%s'.", specifier);
+                return false;
+            }
+            *out_export = direct_cached;
+            return true;
+        }
+    }
+
+    // 3. Host virtual filesystem callback (`on_require`)
     if (vm->on_require != nullptr) {
         JustObjString* cache_key = just_string_from_cstr(&vm->heap, specifier);
         just_vm_gc_push_root(vm, JUST_OBJ(cache_key));

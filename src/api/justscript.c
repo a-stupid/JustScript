@@ -7,8 +7,11 @@
 
 #include "analyzer.h"
 #include "arena.h"
+#include "cli.h"
 #include "compiler.h"
+#include "gc.h"
 #include "parser.h"
+#include "path_utils.h"
 #include "vm_internal.h"
 
 static JustResultCode map_interpret_result(JustInterpretResult r) {
@@ -143,10 +146,87 @@ void just_close(JustVM* vm) {
     free(vm);
 }
 
+const char* just_version(void) {
+    return JUST_VERSION;
+}
+
+void* just_get_userdata(const JustVM* vm) {
+    return vm != nullptr ? vm->host_userdata : nullptr;
+}
+
+void just_set_userdata(JustVM* vm, void* userdata) {
+    if (vm != nullptr) {
+        vm->host_userdata = userdata;
+    }
+}
+
+const char* just_last_error(const JustVM* vm) {
+    return vm != nullptr ? vm->error_message : "";
+}
+
+void just_set_args(JustVM* vm, int argc, char** argv) {
+    if (vm != nullptr) {
+        just_vm_set_args(vm, argc, argv);
+    }
+}
+
 void just_interrupt(JustVM* vm) {
     if (vm != nullptr) {
         atomic_store_explicit(&vm->interrupt_requested, true, memory_order_relaxed);
     }
+}
+
+void just_clear_interrupt(JustVM* vm) {
+    if (vm != nullptr) {
+        atomic_store_explicit(&vm->interrupt_requested, false, memory_order_relaxed);
+        if (vm->fatal_error == JUST_INTERPRET_INTERRUPTED) {
+            vm->fatal_error = JUST_INTERPRET_OK;
+        }
+    }
+}
+
+JustGCStats just_gc_stats(const JustVM* vm) {
+    if (vm == nullptr) {
+        return (JustGCStats){0};
+    }
+    return (JustGCStats){
+        .bytes_allocated = vm->heap.bytes_allocated,
+        .next_gc = vm->heap.next_gc,
+        .collections = vm->heap.gc_collections,
+        .live_strings = vm->heap.strings.live_count,
+    };
+}
+
+bool just_scheduler_has_pending(const JustVM* vm) {
+    return vm != nullptr && (vm->ready_count > 0 || vm->timer_count > 0);
+}
+
+JustCallResult just_scheduler_drain(JustVM* vm) {
+    if (vm == nullptr) {
+        return (JustCallResult){
+            .ok = false,
+            .code = JUST_RESULT_RUNTIME_ERROR,
+            .value = JUST_NIL(),
+            .error = "Invalid VM.",
+        };
+    }
+    vm->error_message[0] = '\0';
+    just_vm_reset_exec_budget(vm);
+    just_vm_run_scheduler(vm);
+    if (vm->fatal_error != JUST_INTERPRET_OK) {
+        return (JustCallResult){
+            .ok = false,
+            .code = map_interpret_result(vm->fatal_error),
+            .value = JUST_NIL(),
+            .error = vm->error_message,
+        };
+    }
+    return (JustCallResult){
+        .ok = true,
+        .code = JUST_RESULT_OK,
+        .value = JUST_NIL(),
+        .error = nullptr,
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -199,6 +279,10 @@ bool just_is_bool(JustValue v)     { return JUST_IS_BOOL(v); }
 bool just_is_num(JustValue v)      { return JUST_IS_NUMBER(v); }
 bool just_is_str(JustValue v)      { return JUST_IS_STRING(v); }
 bool just_is_table(JustValue v)    { return JUST_IS_TABLE(v); }
+bool just_is_func(JustValue v) {
+    return JUST_IS_CLOSURE(v) || JUST_IS_NATIVE(v) || JUST_IS_OVERLOAD(v);
+}
+bool just_is_thread(JustValue v)   { return JUST_IS_THREAD(v); }
 bool just_is_userdata(JustValue v) { return JUST_IS_USERDATA(v); }
 
 bool just_as_bool(JustValue v) {
@@ -213,8 +297,30 @@ const char* just_as_str(JustValue v, const char* fallback) {
     return JUST_IS_STRING(v) ? JUST_AS_CSTRING(v) : fallback;
 }
 
+const char* just_as_str_len(JustValue v, size_t* out_len) {
+    if (!JUST_IS_STRING(v)) {
+        if (out_len != nullptr) *out_len = 0;
+        return nullptr;
+    }
+    JustObjString* s = JUST_AS_STRING(v);
+    if (out_len != nullptr) *out_len = s->length;
+    return s->chars;
+}
+
+const char* just_typeof(JustVM* vm, JustValue v) {
+    if (vm == nullptr) {
+        return just_value_type_name(v);
+    }
+    JustObjString* t = just_vm_typeof(vm, v);
+    return t != nullptr ? t->chars : just_value_type_name(v);
+}
+
+bool just_equals(JustValue a, JustValue b) {
+    return just_values_equal(a, b);
+}
+
 // ---------------------------------------------------------------------------
-// Globals, Tables & GC Pinning
+// Globals, Tables, Metatables, Native Modules & GC Pinning
 // ---------------------------------------------------------------------------
 void just_set_global(JustVM* vm, const char* name, JustValue value) {
     if (vm == nullptr || name == nullptr) {
@@ -238,6 +344,17 @@ JustValue just_get_global(JustVM* vm, const char* name) {
     }
     vm->heap.gc_suppress_depth--;
     return out;
+}
+
+bool just_register_module(JustVM* vm, const char* name, JustValue exports_table) {
+    if (vm == nullptr || name == nullptr || *name == '\0') {
+        return false;
+    }
+    vm->heap.gc_suppress_depth++;
+    JustObjString* key = just_string_from_cstr(&vm->heap, name);
+    (void)just_table_map_set_keep_nil(&vm->heap, &vm->modules->entries, JUST_OBJ(key), exports_table);
+    vm->heap.gc_suppress_depth--;
+    return true;
 }
 
 bool just_table_set(JustVM* vm, JustValue tbl, const char* key, JustValue val) {
@@ -280,6 +397,82 @@ JustValue just_table_get_index(JustVM* vm, JustValue tbl, int64_t index) {
     JustValue out = JUST_NIL();
     (void)just_table_rawget(JUST_AS_TABLE(tbl), JUST_NUMBER((double)index), &out);
     return out;
+}
+
+bool just_table_delete(JustVM* vm, JustValue tbl, const char* key) {
+    if (vm == nullptr || !JUST_IS_TABLE(tbl) || key == nullptr) {
+        return false;
+    }
+    vm->heap.gc_suppress_depth++;
+    JustObjString* k = just_string_from_cstr(&vm->heap, key);
+    bool ok = just_table_rawset(&vm->heap, JUST_AS_TABLE(tbl), JUST_OBJ(k), JUST_NIL());
+    vm->heap.gc_suppress_depth--;
+    return ok;
+}
+
+size_t just_table_len(JustValue tbl) {
+    return JUST_IS_TABLE(tbl) ? just_table_array_len(JUST_AS_TABLE(tbl)) : 0;
+}
+
+size_t just_table_count(JustValue tbl) {
+    return JUST_IS_TABLE(tbl) ? just_table_total_live(JUST_AS_TABLE(tbl)) : 0;
+}
+
+bool just_table_freeze(JustValue tbl) {
+    if (!JUST_IS_TABLE(tbl)) {
+        return false;
+    }
+    just_table_make_readonly(JUST_AS_TABLE(tbl));
+    return true;
+}
+
+bool just_table_is_frozen(JustValue tbl) {
+    return JUST_IS_TABLE(tbl) && JUST_AS_TABLE(tbl)->is_readonly;
+}
+
+void just_table_foreach(JustValue tbl, JustTableIterFn cb, void* userdata) {
+    if (!JUST_IS_TABLE(tbl) || cb == nullptr) {
+        return;
+    }
+    const JustObjTable* t = JUST_AS_TABLE(tbl);
+    for (size_t i = 0; i < t->array_capacity; i++) {
+        if (!JUST_IS_NIL(t->array[i])) {
+            if (!cb(JUST_NUMBER((double)i), t->array[i], userdata)) {
+                return;
+            }
+        }
+    }
+    for (size_t i = 0; i < t->entries.capacity; i++) {
+        const JustTableEntry* e = &t->entries.entries[i];
+        if (!JUST_IS_NIL(e->key)) {
+            if (!cb(e->key, e->value, userdata)) {
+                return;
+            }
+        }
+    }
+}
+
+bool just_set_metatable(JustValue tbl, JustValue mt) {
+    if (!JUST_IS_TABLE(tbl)) {
+        return false;
+    }
+    if (JUST_IS_NIL(mt)) {
+        just_table_set_metatable(JUST_AS_TABLE(tbl), nullptr);
+        return true;
+    }
+    if (!JUST_IS_TABLE(mt)) {
+        return false;
+    }
+    just_table_set_metatable(JUST_AS_TABLE(tbl), JUST_AS_TABLE(mt));
+    return true;
+}
+
+JustValue just_get_metatable(JustValue tbl) {
+    if (!JUST_IS_TABLE(tbl)) {
+        return JUST_NIL();
+    }
+    JustObjTable* mt = just_table_get_metatable(JUST_AS_TABLE(tbl));
+    return mt != nullptr ? JUST_OBJ(mt) : JUST_NIL();
 }
 
 JustRef just_ref(JustVM* vm, JustValue val) {
@@ -366,6 +559,17 @@ JustStatus just_fail(JustCallContext* ctx, const char* fmt, ...) {
     return JUST_ERR;
 }
 
+JustValue just_new_fn(JustVM* vm, const char* name, JustHostFn fn) {
+    if (vm == nullptr || fn == nullptr) {
+        return JUST_NIL();
+    }
+    vm->heap.gc_suppress_depth++;
+    JustObjString* nstr = just_string_from_cstr(&vm->heap, name != nullptr ? name : "<host>");
+    JustObjNative* nat = just_host_native_new(&vm->heap, host_fn_trampoline, host_fn_to_voidp(fn), nstr);
+    vm->heap.gc_suppress_depth--;
+    return JUST_OBJ(nat);
+}
+
 void just_bind(JustVM* vm, const char* name, JustHostFn fn) {
     if (vm == nullptr || name == nullptr || fn == nullptr) {
         return;
@@ -375,6 +579,64 @@ void just_bind(JustVM* vm, const char* name, JustHostFn fn) {
     JustObjNative* nat = just_host_native_new(&vm->heap, host_fn_trampoline, host_fn_to_voidp(fn), key);
     (void)just_table_map_set_keep_nil(&vm->heap, &vm->module_env->entries, JUST_OBJ(key), JUST_OBJ(nat));
     vm->heap.gc_suppress_depth--;
+}
+
+JustCallResult just_compile(JustVM* vm, const char* source, const char* source_name) {
+    if (vm == nullptr || source == nullptr) {
+        return (JustCallResult){
+            .ok = false,
+            .code = JUST_RESULT_RUNTIME_ERROR,
+            .value = JUST_NIL(),
+            .error = "Invalid VM or null source.",
+        };
+    }
+
+    vm->error_message[0] = '\0';
+    JustArena arena;
+    just_arena_init(&arena, 4096);
+
+    JustProgram program = {0};
+    JustParseResult parse_res = just_parse(source, &arena, &program);
+    if (parse_res.had_error) {
+        snprintf(vm->error_message, sizeof(vm->error_message), "%s", parse_res.error_message);
+        just_arena_free(&arena);
+        return (JustCallResult){
+            .ok = false,
+            .code = JUST_RESULT_COMPILE_ERROR,
+            .value = JUST_NIL(),
+            .error = vm->error_message,
+        };
+    }
+
+    vm->heap.gc_suppress_depth++;
+    JustObjFunction* script_fn = nullptr;
+    JustCompileResult comp_res = just_compile_program_named(
+        &vm->heap, &program, source_name != nullptr ? source_name : "<chunk>", &script_fn
+    );
+    just_arena_free(&arena);
+
+    if (comp_res.had_error) {
+        vm->heap.gc_suppress_depth--;
+        snprintf(vm->error_message, sizeof(vm->error_message), "%s", comp_res.error_message);
+        return (JustCallResult){
+            .ok = false,
+            .code = JUST_RESULT_COMPILE_ERROR,
+            .value = JUST_NIL(),
+            .error = vm->error_message,
+        };
+    }
+
+    JustObjClosure* closure = just_closure_new(&vm->heap, script_fn);
+    closure->module_env = vm->module_env;
+    closure->module_exports = vm->module_exports;
+    vm->heap.gc_suppress_depth--;
+
+    return (JustCallResult){
+        .ok = true,
+        .code = JUST_RESULT_OK,
+        .value = JUST_OBJ(closure),
+        .error = nullptr,
+    };
 }
 
 JustCallResult just_eval_named(JustVM* vm, const char* source, const char* source_name) {
@@ -439,6 +701,30 @@ JustCallResult just_eval_named(JustVM* vm, const char* source, const char* sourc
 
 JustCallResult just_eval(JustVM* vm, const char* source) {
     return just_eval_named(vm, source, "<eval>");
+}
+
+JustCallResult just_eval_file(JustVM* vm, const char* file_path) {
+    if (vm == nullptr || file_path == nullptr) {
+        return (JustCallResult){
+            .ok = false,
+            .code = JUST_RESULT_RUNTIME_ERROR,
+            .value = JUST_NIL(),
+            .error = "Invalid VM or null file path.",
+        };
+    }
+    char* src = just_path_read_file_cstr(file_path, nullptr);
+    if (src == nullptr) {
+        snprintf(vm->error_message, sizeof(vm->error_message), "Could not open script file '%s'.", file_path);
+        return (JustCallResult){
+            .ok = false,
+            .code = JUST_RESULT_RUNTIME_ERROR,
+            .value = JUST_NIL(),
+            .error = vm->error_message,
+        };
+    }
+    JustCallResult r = just_eval_named(vm, src, file_path);
+    free(src);
+    return r;
 }
 
 JustCallResult just_call(JustVM* vm, JustValue fn, int argc, const JustValue* argv) {
@@ -702,6 +988,25 @@ bool just_analysis_get_diag(const JustAnalysis* analysis, size_t index, JustDiag
         : JUST_DIAG_SEVERITY_ERROR;
     out_diag->line = d->line;
     out_diag->message = d->message;
+    return true;
+}
+
+size_t just_analysis_symbol_count(const JustAnalysis* analysis) {
+    return analysis != nullptr ? analysis->inner.symbol_count : 0;
+}
+
+bool just_analysis_get_symbol(const JustAnalysis* analysis, size_t index, JustSymbolInfo* out_sym) {
+    if (analysis == nullptr || out_sym == nullptr || index >= analysis->inner.symbol_count) {
+        return false;
+    }
+    const JustAnalyzedSymbol* s = &analysis->inner.symbols[index];
+    out_sym->name = s->name;
+    out_sym->kind = (int)s->kind;
+    out_sym->line = s->line;
+    out_sym->scope_depth = s->scope_depth;
+    out_sym->is_public = (s->modifiers & JUST_MOD_PUBLIC) != 0;
+    out_sym->is_const = (s->modifiers & JUST_MOD_CONST) != 0;
+    out_sym->is_readonly = (s->modifiers & JUST_MOD_READONLY) != 0;
     return true;
 }
 
