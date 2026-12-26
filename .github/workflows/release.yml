@@ -18,7 +18,7 @@ jobs:
   vsix:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build VS Code .vsix into dist/
         run: make vsix
       - name: Upload VSIX artifact
@@ -30,7 +30,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Clang & packaging tools
         run: |
           sudo apt-get update
@@ -56,9 +56,9 @@ jobs:
             dist/*-linux-*.tar.gz
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run tests
         run: make clean && make test
       - name: Build macOS .pkg installer & portable .tar.gz
@@ -86,7 +86,7 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: msys2/setup-msys2@v2
         with:
           msystem: CLANG64
