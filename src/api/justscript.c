@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "analyzer.h"
 #include "arena.h"
 #include "compiler.h"
 #include "parser.h"
@@ -650,4 +651,170 @@ void* just_check_userdata(JustCallContext* ctx, int arg_index, JustUserdataTypeI
         return nullptr;
     }
     return ptr;
+}
+
+// ---------------------------------------------------------------------------
+// Public Embedded Static Analyzer & Shape Intelligence API
+// ---------------------------------------------------------------------------
+struct JustAnalysis {
+    JustAnalysisResult inner;
+};
+
+JustAnalysis* just_analyze(const char* source, const char* file_path, const char* project_root) {
+    if (source == nullptr) {
+        return nullptr;
+    }
+    JustAnalysis* a = (JustAnalysis*)calloc(1, sizeof(JustAnalysis));
+    if (a == nullptr) {
+        return nullptr;
+    }
+    just_analyze_source(source, file_path, project_root, &a->inner);
+    return a;
+}
+
+void just_analysis_destroy(JustAnalysis* analysis) {
+    if (analysis == nullptr) {
+        return;
+    }
+    just_analysis_free(&analysis->inner);
+    free(analysis);
+}
+
+size_t just_analysis_error_count(const JustAnalysis* analysis) {
+    return analysis != nullptr ? analysis->inner.error_count : 0;
+}
+
+size_t just_analysis_warning_count(const JustAnalysis* analysis) {
+    return analysis != nullptr ? analysis->inner.warning_count : 0;
+}
+
+size_t just_analysis_diag_count(const JustAnalysis* analysis) {
+    return analysis != nullptr ? analysis->inner.diag_count : 0;
+}
+
+bool just_analysis_get_diag(const JustAnalysis* analysis, size_t index, JustDiagInfo* out_diag) {
+    if (analysis == nullptr || out_diag == nullptr || index >= analysis->inner.diag_count) {
+        return false;
+    }
+    const JustDiagnostic* d = &analysis->inner.diags[index];
+    out_diag->severity = d->severity == JUST_DIAG_WARNING
+        ? JUST_DIAG_SEVERITY_WARNING
+        : JUST_DIAG_SEVERITY_ERROR;
+    out_diag->line = d->line;
+    out_diag->message = d->message;
+    return true;
+}
+
+bool just_analysis_hover(
+    const JustAnalysis* analysis,
+    const char* expr_chain,
+    char* out_buf,
+    size_t out_size
+) {
+    if (analysis == nullptr || expr_chain == nullptr || out_buf == nullptr || out_size == 0) {
+        return false;
+    }
+    JustShapeId sid = just_analysis_resolve_chain(&analysis->inner, expr_chain, nullptr, nullptr);
+    if (sid == JUST_SHAPE_UNKNOWN) {
+        return false;
+    }
+    just_shape_format(&analysis->inner.shapes, sid, out_buf, out_size, 0);
+    return true;
+}
+
+bool just_analysis_definition(
+    const JustAnalysis* analysis,
+    const char* expr_chain,
+    JustLocationInfo* out_loc
+) {
+    if (analysis == nullptr || expr_chain == nullptr || out_loc == nullptr) {
+        return false;
+    }
+    const char* def_file = nullptr;
+    int def_line = 0;
+    (void)just_analysis_resolve_chain(&analysis->inner, expr_chain, &def_file, &def_line);
+    if (def_line <= 0) {
+        const JustAnalyzedSymbol* sym = just_analysis_find_symbol(&analysis->inner, expr_chain);
+        if (sym != nullptr) {
+            def_file = sym->def_file;
+            def_line = sym->line;
+        }
+    }
+    if (def_line <= 0) {
+        return false;
+    }
+    out_loc->file = def_file;
+    out_loc->line = def_line;
+    return true;
+}
+
+static size_t copy_shape_completions(
+    const JustShapeArena* arena,
+    JustShapeId target,
+    bool only_methods,
+    JustCompletionInfo* out_items,
+    size_t max_items
+) {
+    if (target == JUST_SHAPE_UNKNOWN || out_items == nullptr || max_items == 0) {
+        return 0;
+    }
+    size_t cap = max_items < 256 ? max_items : 256;
+    JustCompletionItem tmp[256];
+    size_t n = just_shape_collect_completions(arena, target, only_methods, tmp, cap);
+    for (size_t i = 0; i < n; i++) {
+        out_items[i].label = tmp[i].label;   // transfer ownership
+        out_items[i].kind = tmp[i].lsp_kind;
+        out_items[i].detail = tmp[i].detail; // transfer ownership
+    }
+    return n;
+}
+
+size_t just_analysis_complete(
+    const JustAnalysis* analysis,
+    const char* expr_chain,
+    bool only_methods,
+    JustCompletionInfo* out_items,
+    size_t max_items
+) {
+    if (analysis == nullptr || expr_chain == nullptr) {
+        return 0;
+    }
+    JustShapeId target = just_analysis_resolve_chain(&analysis->inner, expr_chain, nullptr, nullptr);
+    return copy_shape_completions(&analysis->inner.shapes, target, only_methods, out_items, max_items);
+}
+
+size_t just_analysis_complete_at_line(
+    const JustAnalysis* analysis,
+    int line_1based,
+    JustCompletionInfo* out_items,
+    size_t max_items
+) {
+    if (analysis == nullptr || out_items == nullptr || max_items == 0) {
+        return 0;
+    }
+    for (size_t i = 0; i < analysis->inner.incomplete_count; i++) {
+        const JustIncompleteSite* site = &analysis->inner.incomplete_sites[i];
+        if (site->line == line_1based && site->receiver_shape != JUST_SHAPE_UNKNOWN) {
+            return copy_shape_completions(
+                &analysis->inner.shapes, site->receiver_shape, site->is_colon, out_items, max_items
+            );
+        }
+    }
+    return 0;
+}
+
+void just_analysis_free_completions(JustCompletionInfo* items, size_t count) {
+    if (items == nullptr) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        free(items[i].label);
+        free(items[i].detail);
+        items[i].label = nullptr;
+        items[i].detail = nullptr;
+    }
+}
+
+uint64_t just_analysis_exports_hash(const JustAnalysis* analysis) {
+    return analysis != nullptr ? analysis->inner.exports_hash : 0;
 }

@@ -381,12 +381,65 @@ static void test_execution_safety_limits(void) {
     printf("  [ok] Fuel, timeout, atomic interrupt, bomb guards & uncatchable OOM\n");
 }
 
+static void test_public_analyzer_c_api(void) {
+    // 1. Nested shape hover, completion, cross-file definition & exports hash via public justscript.h ONLY
+    const char* src =
+        "vec := require('./vec')\n"
+        "public player := { pos: vec.Vec(1, 2), stats: { hp: 100, mp: 50 } }\n"
+        "player.stats.\n"
+        "const LOCKED = 1\n"
+        "LOCKED = 2\n";
+
+    JustAnalysis* a = just_analyze(src, "tests/modules/main.jus", "tests/modules");
+    assert(a != nullptr);
+    assert(just_analysis_error_count(a) >= 2); // trailing '.' + const reassign
+    assert(just_analysis_exports_hash(a) != 0);
+
+    bool found_const_err = false;
+    for (size_t i = 0; i < just_analysis_diag_count(a); i++) {
+        JustDiagInfo d;
+        assert(just_analysis_get_diag(a, i, &d));
+        if (d.severity == JUST_DIAG_SEVERITY_ERROR && strstr(d.message, "const") != nullptr) {
+            found_const_err = true;
+        }
+    }
+    assert(found_const_err);
+
+    char hover_buf[256];
+    assert(just_analysis_hover(a, "player.stats.hp", hover_buf, sizeof(hover_buf)));
+    assert(strcmp(hover_buf, "number") == 0);
+
+    JustLocationInfo loc;
+    assert(just_analysis_definition(a, "vec.Vec", &loc));
+    assert(loc.file != nullptr && strstr(loc.file, "vec.jus") != nullptr && loc.line > 0);
+
+    // Mid-typing completion on line 3 (`player.stats.`)
+    JustCompletionInfo items[32];
+    size_t n = just_analysis_complete_at_line(a, 3, items, 32);
+    bool has_hp = false, has_mp = false;
+    for (size_t i = 0; i < n; i++) {
+        if (strcmp(items[i].label, "hp") == 0) has_hp = true;
+        if (strcmp(items[i].label, "mp") == 0) has_mp = true;
+    }
+    assert(has_hp && has_mp);
+    just_analysis_free_completions(items, n);
+
+    // Explicit chain completion (`player.stats`)
+    n = just_analysis_complete(a, "player.stats", false, items, 32);
+    assert(n >= 2);
+    just_analysis_free_completions(items, n);
+
+    just_analysis_destroy(a);
+    printf("  [ok] Public Embedded Analyzer C API (diagnostics, hover, definition, completion)\n");
+}
+
 int main(void) {
     printf("Running Milestone 12 Embedding C API & Sandbox Safety tests:\n");
     test_value_handle_api();
     test_declarative_userdata();
     test_capability_sandbox();
     test_execution_safety_limits();
+    test_public_analyzer_c_api();
     printf("[PASS] All Milestone 12 Embedding & Sandbox Safety tests passed (C23).\n");
     return 0;
 }

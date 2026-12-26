@@ -171,6 +171,78 @@ JustValue          just_new_userdata(JustVM* vm, JustUserdataTypeId type_id, voi
 void*              just_as_userdata(JustValue val, JustUserdataTypeId type_id);
 void*              just_check_userdata(JustCallContext* ctx, int arg_index, JustUserdataTypeId type_id);
 
+// ---------------------------------------------------------------------------
+// Embedded Static Analyzer & Shape Intelligence API (for IDEs / Game Engines)
+// ---------------------------------------------------------------------------
+typedef struct JustAnalysis JustAnalysis;
+
+typedef enum : uint8_t {
+    JUST_DIAG_SEVERITY_ERROR = 1,
+    JUST_DIAG_SEVERITY_WARNING = 2,
+} JustDiagLevel;
+
+typedef struct {
+    JustDiagLevel severity;
+    int line;
+    const char* message; // Valid until just_analysis_destroy()
+} JustDiagInfo;
+
+typedef struct {
+    const char* file;    // File path (or NULL for in-memory buffer), valid until destroy
+    int line;            // 1-based line number
+} JustLocationInfo;
+
+typedef struct {
+    char* label;         // Owned by caller; free via just_analysis_free_completions()
+    int kind;            // LSP CompletionItemKind (2=Method, 3=Function, 5=Field, 6=Variable, 13=Enum)
+    char* detail;        // Inferred recursive shape string
+} JustCompletionInfo;
+
+JustAnalysis* just_analyze(const char* source, const char* file_path, const char* project_root);
+void          just_analysis_destroy(JustAnalysis* analysis);
+
+size_t   just_analysis_error_count(const JustAnalysis* analysis);
+size_t   just_analysis_warning_count(const JustAnalysis* analysis);
+size_t   just_analysis_diag_count(const JustAnalysis* analysis);
+bool     just_analysis_get_diag(const JustAnalysis* analysis, size_t index, JustDiagInfo* out_diag);
+
+// Formats the inferred recursive shape for `expr_chain` (e.g. "game.world.players[0].stats").
+bool     just_analysis_hover(
+    const JustAnalysis* analysis,
+    const char* expr_chain,
+    char* out_buf,
+    size_t out_size
+);
+
+// Resolves declaration location (supports cross-file require() exports).
+bool     just_analysis_definition(
+    const JustAnalysis* analysis,
+    const char* expr_chain,
+    JustLocationInfo* out_loc
+);
+
+// Collects member completions for `expr_chain` (e.g. "game.world.players[0].stats").
+size_t   just_analysis_complete(
+    const JustAnalysis* analysis,
+    const char* expr_chain,
+    bool only_methods,
+    JustCompletionInfo* out_items,
+    size_t max_items
+);
+
+// Collects completions at a mid-typing incomplete line (e.g. "player.stats." on line N, 1-based).
+size_t   just_analysis_complete_at_line(
+    const JustAnalysis* analysis,
+    int line_1based,
+    JustCompletionInfo* out_items,
+    size_t max_items
+);
+
+void     just_analysis_free_completions(JustCompletionInfo* items, size_t count);
+
+// Export shape fingerprint (FNV-1a) for incremental early-cutoff caching.
+uint64_t just_analysis_exports_hash(const JustAnalysis* analysis);
+
 #ifdef __cplusplus
 }
 #endif
