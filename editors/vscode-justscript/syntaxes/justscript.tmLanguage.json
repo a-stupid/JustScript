@@ -1,0 +1,154 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "JustScript",
+  "scopeName": "source.justscript",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#modifiers" },
+    { "include": "#constants" },
+    { "include": "#builtins" },
+    { "include": "#numbers" },
+    { "include": "#functions" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.justscript",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.justscript",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.justscript",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.justscript", "match": "\\\\." }
+          ]
+        },
+        {
+          "name": "string.quoted.single.justscript",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            { "name": "constant.character.escape.justscript", "match": "\\\\." }
+          ]
+        },
+        {
+          "name": "string.template.justscript",
+          "begin": "`",
+          "end": "`",
+          "patterns": [
+            { "name": "constant.character.escape.justscript", "match": "\\\\." },
+            {
+              "name": "meta.embedded.expression.justscript",
+              "begin": "\\$\\{",
+              "end": "\\}",
+              "beginCaptures": { "0": { "name": "punctuation.definition.template-expression.begin.justscript" } },
+              "endCaptures": { "0": { "name": "punctuation.definition.template-expression.end.justscript" } },
+              "patterns": [
+                { "include": "$self" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.justscript",
+          "match": "\\b(if|else|while|do|for|in|match|return|break|continue)\\b"
+        },
+        {
+          "name": "keyword.declaration.justscript",
+          "match": "\\b(function|enum)\\b"
+        }
+      ]
+    },
+    "modifiers": {
+      "patterns": [
+        {
+          "name": "storage.modifier.justscript",
+          "match": "\\b(public|const|readonly)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.justscript",
+          "match": "\\b(nil|true|false)\\b"
+        },
+        {
+          "name": "variable.language.self.justscript",
+          "match": "\\bself\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.justscript",
+          "match": "\\b(print|type|typeof|tostring|tonumber|assert|error|pcall|xpcall|require|setmetatable|getmetatable|rawget|rawset|rawequal|pairs|ipairs|collectgarbage)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.justscript",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.justscript",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.justscript",
+          "match": "\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "match": "\\b(function)\\s+([a-zA-Z_][a-zA-Z0-9_]*(?:[.:][a-zA-Z_][a-zA-Z0-9_]*)*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.justscript" },
+            "2": { "name": "entity.name.function.justscript" }
+          }
+        },
+        {
+          "match": "([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "entity.name.function.call.justscript" }
+          }
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.declaration.justscript",
+          "match": ":="
+        },
+        {
+          "name": "keyword.operator.justscript",
+          "match": "(\\.\\.\\.|\\.\\.=|\\.\\.|\\?\\.|\\?\\?|=>|<<=|>>=|<<|>>|==|!=|<=|>=|&&|\\|\\||[+\\-*/%&|^]=|[+\\-*/%&|^~!=<>#])"
+        }
+      ]
+    }
+  }
+}

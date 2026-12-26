@@ -228,4 +228,4 @@ for _, e in ipairs(entities) {
 - [x] **Phase B — Recursive `JustShape` Arena:** [src/tooling/shape.c](file:///home/antigravity/a-stupid/JustScript/src/tooling/shape.c) (`JustShapeId` graph, nested tables, `array_elem`, `SHAPE_UNION`, `__index` chain, `self` injection)
 - [x] **Phase C — Interprocedural & CFG Narrowing:** return-shape inference, `param_return_index` call-site instantiation, `if (x != nil)` narrowing, และ built-in `std/*` + primitive stubs
 - [x] **Phase D — Cross-File Module Graph & Early-Cutoff Fingerprint:** cross-file `require()` shape import, `exports_hash`, และ cross-file Go-to-Definition
-- [ ] **Phase E — Editor Integration:** Tree-sitter grammar (`tree-sitter-justscript`) และ VS Code extension เปลือกบางๆ ที่เรียก `just-ls`
+- [x] **Phase E — Editor Integration:** Tree-sitter grammar (`editors/tree-sitter-justscript/`), VS Code extension (`editors/vscode-justscript/`), `make vsix`, และ `make install`

@@ -1,0 +1,46 @@
+{
+  "name": "justscript",
+  "displayName": "JustScript",
+  "description": "Syntax highlighting, diagnostics, nested shape inference, hover, go-to-definition, and autocomplete for JustScript (.jus) powered by just-ls.",
+  "version": "0.1.0",
+  "publisher": "justscript",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "activationEvents": [
+    "onLanguage:justscript"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "justscript",
+        "aliases": ["JustScript", "justscript", "jus"],
+        "extensions": [".jus"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "justscript",
+        "scopeName": "source.justscript",
+        "path": "./syntaxes/justscript.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "JustScript",
+      "properties": {
+        "justscript.server.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the `just-ls` language server binary. Leave empty to auto-detect from PATH, workspace build/, or standard install locations."
+        }
+      }
+    }
+  }
+}

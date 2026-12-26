@@ -23,3 +23,21 @@
 - [12 — Standard Library & Primitive Methods](docs/12-Standard-Library-and-Primitive-Methods.md)
 - [13 — Runtime Debugging, Advanced Metatables & VM Optimization](docs/13-Runtime-Debugging-and-Optimization.md)
 - [14 — Embedding C API & Sandbox Safety](docs/14-Embedding-and-Sandbox-Safety.md)
+
+## Build, Install & VS Code Extension
+
+```bash
+# Build & run all test suites
+make test
+
+# Install `just`, `just-ls`, `libjustscript.a`, `justscript.h`, `justscript.pc`
+make install            # Linux: /usr/local | macOS Apple Silicon: /opt/homebrew | macOS Intel: /usr/local
+make install PREFIX=~/.local   # User-local install (no sudo)
+
+# Build & install VS Code extension (.vsix)
+make vsix               # -> build/justscript-0.1.0.vsix
+make install-vsix       # or: code --install-extension build/justscript-0.1.0.vsix
+
+# Uninstall
+make uninstall
+```
