@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang make
+
+      - name: Compiler version
+        run: clang --version
+
+      - name: Run unit & integration test suites
+        run: make clean && make test
+
+      - name: Run GC stress test suite
+        run: make test-stress-gc
+
+      - name: Build VS Code extension (.vsix)
+        run: make vsix && ls -lh dist/
+
+      - name: Verify staged make install & uninstall
+        run: |
+          make clean
+          make install DESTDIR=/tmp/just_ci_stage PREFIX=/usr/local
+          /tmp/just_ci_stage/usr/local/bin/just --version
+          make uninstall DESTDIR=/tmp/just_ci_stage PREFIX=/usr/local

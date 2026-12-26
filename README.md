@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/a-stupid/JustScript/main/scripts/in
 curl -fsSL https://raw.githubusercontent.com/a-stupid/JustScript/main/scripts/install.sh | sh -s -- --uninstall
 ```
 
-## Build from Source, Install & VS Code Extension
+## Build from Source, Native Packages & VS Code Extension
 
 ```bash
 # Build & run all test suites
@@ -51,10 +51,16 @@ make test
 make install            # Linux: /usr/local | macOS Apple Silicon: /opt/homebrew | macOS Intel: /usr/local
 make install PREFIX=~/.local   # User-local install (no sudo)
 
-# Build & install VS Code extension (.vsix)
-make vsix               # -> build/justscript-0.1.0.vsix
-make install-vsix       # or: code --install-extension build/justscript-0.1.0.vsix
+# Build VS Code extension (.vsix) into dist/
+make vsix               # -> dist/justscript-0.1.0.vsix
+make install-vsix       # or: code --install-extension dist/justscript-0.1.0.vsix
 
-# Uninstall
+# Build OS native installers into dist/
+make deb                # Linux (Debian/Ubuntu) -> dist/justscript_0.1.0_amd64.deb
+make pkg                # macOS (.pkg installer) -> dist/justscript-0.1.0-macos-arm64.pkg
+
+# Uninstall / Clean
 make uninstall
+make clean              # removes build/ (keeps dist/)
+make distclean          # removes build/ and dist/
 ```

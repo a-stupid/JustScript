@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_DIR = os.path.join(ROOT, "editors", "vscode-justscript")
-BUILD_DIR = os.path.join(ROOT, "build")
+DIST_DIR = os.path.join(ROOT, "dist")
 
 CONTENT_TYPES_XML = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -63,9 +63,9 @@ def main() -> int:
     with open(pkg_path, "r", encoding="utf-8") as f:
         pkg = json.load(f)
 
-    os.makedirs(BUILD_DIR, exist_ok=True)
+    os.makedirs(DIST_DIR, exist_ok=True)
     out_name = f"{pkg['name']}-{pkg['version']}.vsix"
-    out_path = os.path.join(BUILD_DIR, out_name)
+    out_path = os.path.join(DIST_DIR, out_name)
 
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", CONTENT_TYPES_XML)

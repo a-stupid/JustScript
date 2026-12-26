@@ -52,10 +52,11 @@ CFLAGS  := $(STD) $(WARN) $(INC)
 LDFLAGS := -lm
 
 BUILD_DIR   := build
+DIST_DIR    := dist
 JUST_BIN    := $(BUILD_DIR)/just$(EXE)
 JUST_LS_BIN := $(BUILD_DIR)/just-ls$(EXE)
 JUST_LIB    := $(BUILD_DIR)/libjustscript.a
-VSIX_FILE   := $(BUILD_DIR)/justscript-$(VERSION).vsix
+VSIX_FILE   := $(DIST_DIR)/justscript-$(VERSION).vsix
 
 COMMON_SRCS := \
 	src/common/memory.c \
@@ -145,7 +146,7 @@ TEST_BINS := \
 	$(BUILD_DIR)/test_embed$(EXE) \
 	$(BUILD_DIR)/test_tooling$(EXE)
 
-.PHONY: all debug release lib test test-stress-gc test-asan bench vsix install-vsix install uninstall clean
+.PHONY: all debug release lib test test-stress-gc test-asan bench vsix install-vsix deb pkg install uninstall clean distclean
 
 all: debug
 
@@ -242,5 +243,44 @@ test-asan: clean $(JUST_BIN) $(JUST_LS_BIN) $(TEST_BINS)
 $(BUILD_DIR)/test_%$(EXE): $(LIB_OBJS) tests/test_%.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(LIB_OBJS) tests/test_$*.c -o $@ $(LDFLAGS)
 
+deb: release
+	@mkdir -p $(DIST_DIR)
+	@DEB_ARCH=$$(dpkg --print-architecture 2>/dev/null || echo amd64); \
+	STAGE=$(BUILD_DIR)/deb_stage; \
+	rm -rf "$$STAGE"; \
+	$(MAKE) install DESTDIR="$$STAGE" PREFIX=/usr; \
+	mkdir -p "$$STAGE/DEBIAN"; \
+	{ \
+		echo "Package: justscript"; \
+		echo "Version: $(VERSION)"; \
+		echo "Section: devel"; \
+		echo "Priority: optional"; \
+		echo "Architecture: $$DEB_ARCH"; \
+		echo "Maintainer: JustScript <noreply@github.com>"; \
+		echo "Description: JustScript C23 scripting language VM, CLI, LSP & C SDK"; \
+	} > "$$STAGE/DEBIAN/control"; \
+	dpkg-deb --build "$$STAGE" "$(DIST_DIR)/justscript_$(VERSION)_$$DEB_ARCH.deb"; \
+	echo "[ok] Built Debian package: $(DIST_DIR)/justscript_$(VERSION)_$$DEB_ARCH.deb"
+
+pkg: release
+	@if [ "$(HOST_OS)" != "macos" ]; then \
+		echo "Error: 'make pkg' requires macOS (pkgbuild)." >&2; \
+		exit 1; \
+	fi
+	@mkdir -p $(DIST_DIR)
+	@STAGE=$(BUILD_DIR)/pkg_stage; \
+	rm -rf "$$STAGE"; \
+	$(MAKE) install DESTDIR="$$STAGE" PREFIX=/usr/local; \
+	pkgbuild \
+		--root "$$STAGE" \
+		--identifier "dev.justscript.pkg" \
+		--version "$(VERSION)" \
+		--install-location "/" \
+		"$(DIST_DIR)/justscript-$(VERSION)-macos-$(UNAME_M).pkg"; \
+	echo "[ok] Built macOS installer: $(DIST_DIR)/justscript-$(VERSION)-macos-$(UNAME_M).pkg"
+
 clean:
 	rm -rf $(BUILD_DIR)
+
+distclean:
+	rm -rf $(BUILD_DIR) $(DIST_DIR)

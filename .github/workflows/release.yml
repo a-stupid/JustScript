@@ -1,0 +1,136 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  vsix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build VS Code .vsix into dist/
+        run: make vsix
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-vsix
+          path: dist/*.vsix
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Clang & packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang make dpkg
+      - name: Run tests
+        run: make clean && make test
+      - name: Build .deb package & portable .tar.gz
+        run: |
+          make clean
+          make deb
+          VER=$(grep '^VERSION' Makefile | awk '{print $3}')
+          STAGE=/tmp/just_linux_tar
+          rm -rf "$STAGE"
+          make install DESTDIR="$STAGE" PREFIX=""
+          tar -czf "dist/justscript-${VER}-linux-x86_64.tar.gz" -C "$STAGE" .
+          ls -lh dist/
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            dist/*.deb
+            dist/*-linux-*.tar.gz
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests
+        run: make clean && make test
+      - name: Build macOS .pkg installer & portable .tar.gz
+        run: |
+          make clean
+          make pkg
+          VER=$(grep '^VERSION' Makefile | awk '{print $3}')
+          ARCH=$(uname -m)
+          STAGE=/tmp/just_macos_tar
+          rm -rf "$STAGE"
+          make install DESTDIR="$STAGE" PREFIX=""
+          tar -czf "dist/justscript-${VER}-macos-${ARCH}.tar.gz" -C "$STAGE" .
+          ls -lh dist/
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            dist/*.pkg
+            dist/*-macos-*.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            make
+            zip
+      - name: Build Windows release binaries & zip
+        run: |
+          make clean
+          make release
+          VER=$(grep '^VERSION' Makefile | awk '{print $3}')
+          STAGE=/tmp/just_win_zip
+          rm -rf "$STAGE"
+          mkdir -p dist
+          make install DESTDIR="$STAGE" PREFIX=""
+          (cd "$STAGE" && zip -r "$OLDPWD/dist/justscript-${VER}-windows-x86_64.zip" .)
+          ls -lh dist/
+      - name: Upload Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*-windows-*.zip
+
+  publish:
+    needs: [vsix, linux, macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: release-assets/*
