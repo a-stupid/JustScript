@@ -107,15 +107,12 @@ static int cmp_obj_str_ptr(const void* a, const void* b) {
 }
 
 static bool table_is_json_array(const JustObjTable* tbl, size_t* out_len) {
-    size_t live = tbl->entries.live_count;
+    size_t live = just_table_total_live(tbl);
     if (live == 0) {
         return false;
     }
-    JustValue dummy = JUST_NIL();
-    for (size_t i = 0; i < live; i++) {
-        if (!just_table_rawget(tbl, JUST_NUMBER((double)i), &dummy)) {
-            return false;
-        }
+    if (just_table_array_len(tbl) != live) {
+        return false;
     }
     *out_len = live;
     return true;
@@ -186,10 +183,15 @@ static bool encode_value(EncodeCtx* ctx, JustValue val) {
     }
 
     // Object encoding: collect & sort string keys for deterministic output.
-    size_t live = tbl->entries.live_count;
+    size_t live = just_table_total_live(tbl);
     if (live == 0) {
         ctx->depth--;
         return jbuf_append_n(ctx->out, "{}", 2);
+    }
+    if (tbl->array_live > 0) {
+        ctx->depth--;
+        just_vm_runtime_error(ctx->vm, "json.encode: object keys must be strings.");
+        return false;
     }
 
     const JustObjString** keys = (const JustObjString**)malloc(sizeof(JustObjString*) * live);

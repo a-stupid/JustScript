@@ -57,7 +57,7 @@ static void test_cli_eval_and_flags(void) {
 static void test_cli_repl_multiline(void) {
     char out[4096];
     const char* cmd =
-        "printf 'x = 10\\n"
+        "printf 'x := 10\\n"
         "function add_x(n = 1) {\\n"
         "  return x + n\\n"
         "}\\n"

@@ -1,2 +1,2 @@
-b = require("./cycle_b")
+b := require("./cycle_b")
 public const A = 1

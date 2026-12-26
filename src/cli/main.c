@@ -1,10 +1,12 @@
 #include "cli.h"
+#include "analyzer.h"
 
 #include <stdio.h>
 #include <string.h>
 
 static void print_usage(void) {
-    printf("Usage: just [options] [file.jus]\n\n");
+    printf("Usage: just [options] [file.jus]\n");
+    printf("       just check [--root <dir>] <file.jus | dir>...\n\n");
     printf("Options:\n");
     printf("  -e, --eval <code>   Evaluate a JustScript snippet and exit\n");
     printf("  --root <dir>        Set project root directory for self/ and bare packages\n");
@@ -16,6 +18,28 @@ static void print_usage(void) {
 }
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && strcmp(argv[1], "check") == 0) {
+        const char* root = nullptr;
+        const char* paths[256];
+        int path_count = 0;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--root") == 0) {
+                if (i + 1 >= argc) {
+                    fprintf(stderr, "just check: --root requires a directory path\n");
+                    return 64;
+                }
+                root = argv[++i];
+            } else if (path_count < 256) {
+                paths[path_count++] = argv[i];
+            }
+        }
+        if (path_count == 0) {
+            fprintf(stderr, "Usage: just check [--root <dir>] <file.jus | dir>...\n");
+            return 64;
+        }
+        return just_cli_check_paths(root, path_count, paths);
+    }
+
     JustCliOptions opts = {0};
     int script_argc = 0;
     char** script_argv = nullptr;

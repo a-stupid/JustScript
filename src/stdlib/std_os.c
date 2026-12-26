@@ -15,6 +15,10 @@ static int os_clock(JustVM* vm, [[maybe_unused]] int argc, [[maybe_unused]] Just
 }
 
 static int os_getenv(JustVM* vm, int argc, JustValue* argv) {
+    if (!vm->allow_os_env) {
+        just_vm_runtime_error(vm, "os.getenv is disabled in sandbox mode.");
+        return -1;
+    }
     if (argc < 1 || !JUST_IS_STRING(argv[0])) {
         just_vm_runtime_error(vm, "os.getenv expects a string.");
         return -1;
@@ -71,6 +75,10 @@ static int os_date(JustVM* vm, int argc, JustValue* argv) {
 }
 
 static int os_exit(JustVM* vm, int argc, JustValue* argv) {
+    if (!vm->allow_os_env) {
+        just_vm_runtime_error(vm, "os.exit is disabled in sandbox mode.");
+        return -1;
+    }
     int code = 0;
     if (argc >= 1 && !JUST_IS_NIL(argv[0])) {
         if (!JUST_IS_NUMBER(argv[0])) {

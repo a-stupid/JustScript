@@ -174,34 +174,46 @@ flowchart TD
 
 ---
 
-## Milestone 11 — Runtime Debugging & Advanced Metatables
+## Milestone 11 — Runtime Debugging & Advanced Metatables ✅
 > [!info] เป้าหมาย
 > Debug สคริปต์หลายไฟล์ได้ง่ายและครบชุด metatable ตาม [[13-Runtime-Debugging-and-Optimization]]
 
-- [ ] Full Stack Trace พร้อมชื่อไฟล์ ชื่อฟังก์ชัน และเลขบรรทัดเมื่อเกิด runtime error
-- [ ] `std/debug` (`traceback`, `info`, `getmetatable`, `memory`)
-- [ ] Advanced Metatables: `__unm`, `__iter`, `__metatable` lock
-- [ ] Weak Tables (`__mode = "k" | "v" | "kv"`) ใน Tracing GC
+- [x] Full Stack Trace พร้อมชื่อไฟล์ ชื่อฟังก์ชัน และเลขบรรทัดเมื่อเกิด runtime error
+- [x] `std/debug` (`traceback`, `info`, `getmetatable`, `memory`)
+- [x] Advanced Metatables: `__unm`, `__iter`, `__metatable` lock
+- [x] Weak Tables (`__mode = "k" | "v" | "kv"`) ใน Tracing GC
 
 ---
 
-## Milestone 12 — Embedding C API & Sandbox Safety
+## Milestone 12 — Embedding C API & Sandbox Safety ✅
 > [!info] เป้าหมาย
 > Embed JustScript ลงในเกม, แอป หรือเซิร์ฟเวอร์ได้อย่างง่ายดายและปลอดภัยตาม [[14-Embedding-and-Sandbox-Safety]]
 
-- [ ] Public `include/justscript.h` Value/Handle API (`just_open`, `just_eval`, `just_call`, `just_call_method`, `just_bind`, `just_ref`/`just_unref`)
-- [ ] `JustUserdata` + `just_register_type()` (declaratively bind C/C++ objects + GC destructors)
-- [ ] Capability Sandbox (`just_config_sandbox()`, path-traversal jail, `on_require`/`on_print` hooks, `readonly_builtins`)
-- [ ] Execution Safety: `max_instructions`, `timeout_seconds`, `just_interrupt()`, `max_memory_bytes`, string/table/scheduler bomb guards, zero `exit()` + uncatchable `OOM`/`TIMEOUT`
+- [x] Public `include/justscript.h` Value/Handle API (`just_open`, `just_eval`, `just_call`, `just_call_method`, `just_bind`, `just_ref`/`just_unref`)
+- [x] `JustUserdata` + `just_register_type()` (declaratively bind C/C++ objects + GC destructors)
+- [x] Capability Sandbox (`just_config_sandbox()`, path-traversal jail, `on_require`/`on_print` hooks, `readonly_builtins`)
+- [x] Execution Safety: `max_instructions`, `timeout_seconds`, `just_interrupt()`, `max_memory_bytes`, string/table/scheduler bomb guards, zero `exit()` + uncatchable `OOM`/`TIMEOUT`
 
 ---
 
-## Milestone 13 — VM Performance Optimization & Tooling
+## Milestone 13 — VM Performance Optimization & Tooling ✅
 > [!info] เป้าหมาย
 > ยกระดับความเร็ว VM ให้เทียบชั้น/แซง Lua 5.1.5 พร้อมเครื่องมือพัฒนา ([[13-Runtime-Debugging-and-Optimization]], [[10-Analyzer-and-LSP]])
 
-- [ ] Fused `OP_FORPREP` + `OP_FORLOOP` (เร่ง numeric `for` loop)
-- [ ] Hybrid Array + Hash Table ใน `JustObjTable` (เร่ง integer-indexed tables)
-- [ ] Pre-interned Metamethod Keys (`vm->mm_keys[]`) + Computed-goto dispatch
-- [ ] 64-bit NaN-boxing สำหรับ `JustValue` (16B → 8B) + Incremental Tri-color GC
-- [ ] Static Analyzer (`just check`), LSP Server (`just-ls`), และ Package Manager สำหรับ bare packages
+- [x] Fused `OP_FORPREP` + `OP_FORLOOP` (เร่ง numeric `for` loop ~7.9x)
+- [x] Hybrid Array + Hash Table ใน `JustObjTable` (เร่ง integer-indexed tables ~9.4x)
+- [x] Pre-interned Metamethod Keys (`vm->mm_keys[]`) + Computed-goto dispatch + register-cached `ip`/`slots`
+- [x] 64-bit NaN-boxing สำหรับ `JustValue` (16B → 8B)
+- [x] Static Analyzer (`just check`) และ LSP Server (`just-ls` over JSON-RPC stdio)
+
+---
+
+## Milestone 14 — Smart Hybrid 5-Layer Analyzer & LSP (v2)
+> [!info] เป้าหมาย
+> ยกระดับ `just check` และ `just-ls` ให้ "รู้ทุกอย่างโดยไม่ต้องเขียน Type" ด้วยสถาปัตยกรรม Hybrid 5 ชั้นตาม [[10-Analyzer-and-LSP]]
+
+- [ ] **Phase A — Error-Tolerant Parsing & Exact Byte Spans:** เก็บ `start_offset`/`end_offset` + recovery เมื่อพิมพ์ค้าง (`a.b.`, `v:`) ให้ได้ `EXPR_INCOMPLETE_MEMBER` / `EXPR_ERROR`
+- [ ] **Phase B — Recursive `JustShape` Graph:** Arena ของ `JustShapeId` รองรับ nested tables ลึกไม่จำกัด, `array_elem`, `SHAPE_UNION`, metatable `__index` inheritance chain และ `self` injection
+- [ ] **Phase C — Interprocedural Inference, CFG Narrowing & Stdlib Stubs:** สรุป `return_shape` ข้ามฟังก์ชัน, `SHAPE_PARAM_REF` call-site instantiation, `if (x != nil)` / `typeof()` narrowing และ built-in stubs สำหรับ `std/*` + primitive methods
+- [ ] **Phase D — Cross-File Module Graph & Incremental Cache:** โหลด export shapes ข้ามไฟล์ผ่าน `require()`, `exports_hash` early cutoff, cross-file Go-to-Definition และ Find References
+- [ ] **Phase E — Editor Integration:** Tree-sitter grammar & VS Code extension เปลือกบางๆ เชื่อมต่อ `just-ls`

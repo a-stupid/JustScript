@@ -170,7 +170,6 @@ static JustTokenType identifier_type(const JustLexer* lexer) {
                 if (lexer->start[1] == 'n') return TOK_IN;
             }
             break;
-        case 'l': return check_keyword(lexer, 1, 4, "ocal", TOK_LOCAL);
         case 'm': return check_keyword(lexer, 1, 4, "atch", TOK_MATCH);
         case 'n': return check_keyword(lexer, 1, 2, "il", TOK_NIL);
         case 'p': return check_keyword(lexer, 1, 5, "ublic", TOK_PUBLIC);
@@ -331,7 +330,7 @@ JustToken just_lexer_next(JustLexer* lexer) {
         case '[': return make_token(lexer, TOK_LBRACKET);
         case ']': return make_token(lexer, TOK_RBRACKET);
         case ',': return make_token(lexer, TOK_COMMA);
-        case ':': return make_token(lexer, TOK_COLON);
+        case ':': return make_token(lexer, match_char(lexer, '=') ? TOK_COLON_EQUAL : TOK_COLON);
         case ';': return make_token(lexer, TOK_SEMICOLON);
         case '?':
             if (match_char(lexer, '.')) return make_token(lexer, TOK_QUESTION_DOT);
@@ -406,6 +405,7 @@ const char* just_token_type_name(JustTokenType type) {
         case TOK_DOT_DOT_DOT: return "...";
         case TOK_DOT_DOT_EQUAL: return "..=";
         case TOK_COLON: return ":";
+        case TOK_COLON_EQUAL: return ":=";
         case TOK_SEMICOLON: return ";";
         case TOK_QUESTION: return "?";
         case TOK_QUESTION_DOT: return "?.";
@@ -451,7 +451,6 @@ const char* just_token_type_name(JustTokenType type) {
         case TOK_TEMPLATE_MIDDLE: return "TEMPLATE_MIDDLE";
         case TOK_TEMPLATE_TAIL: return "TEMPLATE_TAIL";
         case TOK_PUBLIC: return "public";
-        case TOK_LOCAL: return "local";
         case TOK_CONST: return "const";
         case TOK_READONLY: return "readonly";
         case TOK_FUNCTION: return "function";

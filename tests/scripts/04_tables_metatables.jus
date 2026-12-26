@@ -1,26 +1,26 @@
 // 04_tables_metatables.jus — Inheritance chain, __newindex proxy, ALL metamethods, side-effect-once
 
 // 1. Prototype inheritance chain: Animal -> Dog -> buddy
-Animal = {}
+Animal := {}
 Animal.__index = Animal
 Animal.speak = function(self) { return self.name .. " makes a sound" }
 Animal.kind = "animal"
 
-Dog = setmetatable({}, Animal)
+Dog := setmetatable({}, Animal)
 Dog.__index = Dog
 Dog.__type = "Dog"
 Dog.speak = function(self) { return self.name .. " barks!" }
 
-buddy = setmetatable({ name: "Buddy" }, Dog)
+buddy := setmetatable({ name: "Buddy" }, Dog)
 assert(buddy.speak(buddy) == "Buddy barks!", "overridden method")
 assert(buddy.kind == "animal", "inherited 2-level property")
 assert(type(buddy) == "table", "raw type is table")
 assert(typeof(buddy) == "Dog", "custom typeof is Dog")
 
 // 2. __newindex proxy / write interceptor
-backing = {}
-writes = 0
-proxy = setmetatable({}, {
+backing := {}
+writes := 0
+proxy := setmetatable({}, {
     __index: backing,
     __newindex: function(self, k, v) {
         writes += 1
@@ -34,9 +34,9 @@ assert(proxy.a == 20 && proxy.b == 50, "proxy reads transformed values")
 assert(rawget(proxy, "a") == nil, "rawget bypasses __index")
 
 // 3. Compound assignment on nested table evaluates target & key ONLY ONCE!
-tbl_evals = 0
-key_evals = 0
-grid = [[1, 2], [3, 4]]
+tbl_evals := 0
+key_evals := 0
+grid := [[1, 2], [3, 4]]
 function get_row() {
     tbl_evals += 1
     return grid[1]
@@ -51,7 +51,7 @@ assert(tbl_evals == 1, "target evaluated exactly once")
 assert(key_evals == 1, "key evaluated exactly once")
 
 // 4. Full operator metamethod suite on a BoxedInt type
-box_mt = {}
+box_mt := {}
 box_mt.__type = "Box"
 function Box(v) { return setmetatable({ v: v }, box_mt) }
 
@@ -75,8 +75,8 @@ box_mt.__le     = function(a, b) { return a.v <= b.v }
 box_mt.__call   = function(self, x, y) { return self.v + x, self.v + y }
 box_mt.__tostring = function(self) { return "Box(" .. self.v .. ")" }
 
-b10 = Box(10)
-b3  = Box(3)
+b10 := Box(10)
+b3  := Box(3)
 assert((b10 + b3) == Box(13), "__add")
 assert((b10 - b3) == Box(7), "__sub")
 assert((b10 * b3) == Box(30), "__mul")
@@ -95,7 +95,7 @@ assert(b3 < b10 && b10 > b3 && b3 <= b3 && b10 >= b3 && b10 != b3, "comparisons"
 assert(tostring(b10) == "Box(10)", "__tostring")
 
 // __call with multiple return values!
-m1, m2 = b10(5, 7)
+m1, m2 := b10(5, 7)
 assert(m1 == 15 && m2 == 17, "__call multi-return")
 
 return "ok-04"

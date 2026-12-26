@@ -86,7 +86,7 @@ static void test_table_mixed_keys_and_resize(void) {
         assert(just_table_rawset(&heap, tbl, JUST_NUMBER((double)i), JUST_NUMBER((double)(i * 2))));
     }
     for (int i = 0; i < 500; i++) {
-        assert(just_table_map_delete(&tbl->entries, JUST_NUMBER((double)i)));
+        assert(just_table_rawset(&heap, tbl, JUST_NUMBER((double)i), JUST_NIL()));
     }
     for (int i = 0; i < 1000; i++) {
         bool found = just_table_rawget(tbl, JUST_NUMBER((double)i), &out);

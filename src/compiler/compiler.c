@@ -73,6 +73,7 @@ static void compiler_init(Compiler* c, Compiler* enclosing, ModuleState* module,
     c->module = module;
     c->function = just_function_new(module->heap);
     c->function->name = name;
+    c->function->source_name = module->source_name;
     c->is_top_level = is_top_level;
     c->local_count = 0;
     c->scope_depth = 0;
@@ -320,17 +321,17 @@ JustOpCode just_comp_compound_op(JustTokenType op) {
     }
 }
 
-// Assigns the value currently on top of the stack to `ident` (no-`let` rules).
+// Declares (`is_decl == true`, via `:=` or modifier) or assigns (`is_decl == false`, via `=`).
 // If `keep_value` is true, leaves the assigned value on top of the stack (expression mode).
 void just_comp_emit_store_var(
     Compiler* c,
     const JustIdent* ident,
     uint8_t modifiers,
+    bool is_decl,
     bool keep_value,
     int line
 ) {
     bool is_public   = (modifiers & JUST_MOD_PUBLIC) != 0;
-    bool is_local    = (modifiers & JUST_MOD_LOCAL) != 0;
     bool is_const    = (modifiers & JUST_MOD_CONST) != 0;
     bool is_readonly = (modifiers & JUST_MOD_READONLY) != 0;
 
@@ -343,27 +344,26 @@ void just_comp_emit_store_var(
         just_comp_emit_byte(c, OP_MAKE_READONLY, line);
     }
 
-    // 1. Explicit `local` modifier: always creates a new local in current scope.
-    if (is_local) {
+    // 1. Declaration (`:=`, or `public`/`const`/`readonly`): always binds in current scope.
+    if (is_decl) {
         if (c->is_top_level && c->scope_depth == 0) {
-            // Top-level `local` is still file-private module variable.
-            (void)just_comp_declare_module_sym(c, ident->name, ident->length, is_const, false, line);
+            (void)just_comp_declare_module_sym(c, ident->name, ident->length, is_const, is_public, line);
             uint8_t name_const = just_comp_ident_constant(c, ident->name, ident->length, line);
             just_comp_emit_bytes(c, OP_SET_MODULE, name_const, line);
+            if (is_public) {
+                just_comp_emit_bytes(c, OP_EXPORT_PUBLIC, name_const, line);
+            }
             if (!keep_value) just_comp_emit_byte(c, OP_POP, line);
             return;
         }
-        // Check duplicate local in exact same depth.
-        for (int i = c->local_count - 1; i >= 1 && c->locals[i].depth == c->scope_depth; i--) {
-            if (just_comp_ident_eq(c->locals[i].name, c->locals[i].length, ident->name, ident->length)) {
-                if (c->locals[i].is_const) {
-                    just_comp_error(c, line, "Cannot redeclare const local variable in same scope.");
+        // Check duplicate local in exact same depth (blank identifier `_` may be reused).
+        bool is_blank = (ident->length == 1 && ident->name[0] == '_');
+        if (!is_blank) {
+            for (int i = c->local_count - 1; i >= 1 && c->locals[i].depth == c->scope_depth; i--) {
+                if (just_comp_ident_eq(c->locals[i].name, c->locals[i].length, ident->name, ident->length)) {
+                    just_comp_error(c, line, "Variable already declared in this scope (use '=' to reassign).");
                     return;
                 }
-                c->locals[i].is_const = is_const;
-                just_comp_emit_bytes(c, OP_SET_LOCAL, (uint8_t)i, line);
-                if (!keep_value) just_comp_emit_byte(c, OP_POP, line);
-                return;
             }
         }
         (void)just_comp_add_local(c, ident->name, ident->length, is_const, line);
@@ -374,30 +374,7 @@ void just_comp_emit_store_var(
         return;
     }
 
-    // 2. Top-level module scope (scope_depth == 0 in script):
-    if (c->is_top_level && c->scope_depth == 0) {
-        (void)just_comp_declare_module_sym(c, ident->name, ident->length, is_const, is_public, line);
-        uint8_t name_const = just_comp_ident_constant(c, ident->name, ident->length, line);
-        just_comp_emit_bytes(c, OP_SET_MODULE, name_const, line);
-        if (is_public) {
-            just_comp_emit_bytes(c, OP_EXPORT_PUBLIC, name_const, line);
-        }
-        if (!keep_value) just_comp_emit_byte(c, OP_POP, line);
-        return;
-    }
-
-    // 3. Inside a function or nested block with NO `local` modifier:
-    //    If `const` or `readonly` was explicitly written, declare a new local in current scope.
-    if (is_const || is_readonly) {
-        (void)just_comp_add_local(c, ident->name, ident->length, is_const, line);
-        if (keep_value) {
-            just_comp_emit_byte(c, OP_DUP, line);
-        }
-        return;
-    }
-
-    // 4. Plain `x = expr` inside function/block:
-    //    Resolve existing local -> upvalue -> module symbol; otherwise create new local!
+    // 2. Reassignment (`x = expr` or compound op): resolve existing local -> upvalue -> module symbol.
     bool target_const = false;
     int slot = resolve_local(c, ident->name, ident->length, &target_const);
     if (slot != -1) {
@@ -433,23 +410,30 @@ void just_comp_emit_store_var(
         return;
     }
 
-    // Not found anywhere -> declare new local in current scope!
-    (void)just_comp_add_local(c, ident->name, ident->length, false, line);
-    if (keep_value) {
-        just_comp_emit_byte(c, OP_DUP, line);
-    }
+    // Not found in compile-time scopes: emit OP_ASSIGN_MODULE which updates pre-existing
+    // REPL / host-injected globals or raises an undefined variable error at runtime.
+    uint8_t name_const = just_comp_ident_constant(c, ident->name, ident->length, line);
+    just_comp_emit_bytes(c, OP_ASSIGN_MODULE, name_const, line);
+    if (!keep_value) just_comp_emit_byte(c, OP_POP, line);
 }
 
 
-JustCompileResult just_compile_program(
+JustCompileResult just_compile_program_named(
     JustHeap* heap,
     const JustProgram* program,
+    const char* source_name,
     JustObjFunction** out_function
 ) {
     heap->gc_suppress_depth++;
 
+    JustObjString* src_str = just_string_from_cstr(
+        heap,
+        (source_name != nullptr && source_name[0] != '\0') ? source_name : "<script>"
+    );
+
     ModuleState mod = {
         .heap = heap,
+        .source_name = src_str,
         .sym_count = 0,
         .result = { .had_error = false, .error_message = {0} },
     };
@@ -485,4 +469,12 @@ done:
     }
     heap->gc_suppress_depth--;
     return mod.result;
+}
+
+JustCompileResult just_compile_program(
+    JustHeap* heap,
+    const JustProgram* program,
+    JustObjFunction** out_function
+) {
+    return just_compile_program_named(heap, program, "<script>", out_function);
 }

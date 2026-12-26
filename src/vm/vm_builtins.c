@@ -11,6 +11,29 @@
 #include "stdlib_internal.h"
 
 static int native_print(JustVM* vm, int arg_count, JustValue* args) {
+    if (vm->on_print != nullptr) {
+        char stack_buf[1024];
+        size_t pos = 0;
+        for (int i = 0; i < arg_count; i++) {
+            if (i > 0 && pos + 1 < sizeof(stack_buf)) {
+                stack_buf[pos++] = '\t';
+            }
+            JustObjString* s = just_vm_tostring(vm, args[i]);
+            if (s == nullptr) {
+                return -1;
+            }
+            size_t avail = sizeof(stack_buf) - 1 - pos;
+            size_t copy_n = s->length < avail ? s->length : avail;
+            if (copy_n > 0) {
+                memcpy(stack_buf + pos, s->chars, copy_n);
+                pos += copy_n;
+            }
+        }
+        stack_buf[pos] = '\0';
+        vm->on_print(vm->host_userdata, stack_buf, pos);
+        return 0;
+    }
+
     for (int i = 0; i < arg_count; i++) {
         if (i > 0) {
             printf("\t");
@@ -195,7 +218,7 @@ static int native_setmetatable(JustVM* vm, int arg_count, JustValue* args) {
     }
     JustObjTable* tbl = JUST_AS_TABLE(args[0]);
     JustValue locked = JUST_NIL();
-    if (just_vm_get_metamethod(vm, args[0], "__metatable", &locked)) {
+    if (just_vm_get_mm(vm, args[0], JUST_MM_METATABLE, &locked)) {
         just_vm_runtime_error(vm, "Cannot change a protected metatable.");
         return -1;
     }
@@ -213,6 +236,8 @@ static int native_getmetatable(JustVM* vm, int arg_count, JustValue* args) {
     JustObjTable* mt = nullptr;
     if (JUST_IS_TABLE(args[0])) {
         mt = just_table_get_metatable(JUST_AS_TABLE(args[0]));
+    } else if (JUST_IS_USERDATA(args[0])) {
+        mt = JUST_AS_USERDATA(args[0])->metatable;
     } else if (JUST_IS_STRING(args[0])) {
         mt = vm->string_mt;
     } else if (JUST_IS_NUMBER(args[0])) {
@@ -249,6 +274,12 @@ static int native_rawset(JustVM* vm, int arg_count, JustValue* args) {
         return -1;
     }
     JustObjTable* tbl = JUST_AS_TABLE(args[0]);
+    JustValue existing = JUST_NIL();
+    if (!JUST_IS_NIL(args[2]) && !just_table_rawget(tbl, args[1], &existing)) {
+        if (!just_vm_check_table_cap(vm, tbl)) {
+            return -1;
+        }
+    }
     if (!just_table_rawset(&vm->heap, tbl, args[1], args[2])) {
         just_vm_runtime_error(vm, "Attempt to modify a readonly table via rawset.");
         return -1;
@@ -297,10 +328,25 @@ static int native_pairs_next(JustVM* vm, int arg_count, JustValue* args) {
 
     JustObjTable* target = JUST_AS_TABLE(tv);
     size_t idx = (size_t)JUST_AS_NUMBER(iv);
-    while (idx < target->entries.capacity) {
-        JustTableEntry* e = &target->entries.entries[idx++];
-        if (!JUST_IS_NIL(e->key)) {
+    while (idx < target->array_capacity) {
+        size_t i = idx++;
+        if (!JUST_IS_NIL(target->array[i])) {
             (void)just_table_rawset(&vm->heap, state, JUST_OBJ(k_i), JUST_NUMBER((double)idx));
+            just_vm_push(vm, JUST_NUMBER((double)i));
+            just_vm_push(vm, target->array[i]);
+            return 2;
+        }
+    }
+    size_t hash_idx = idx - target->array_capacity;
+    while (hash_idx < target->entries.capacity) {
+        JustTableEntry* e = &target->entries.entries[hash_idx++];
+        if (!JUST_IS_NIL(e->key)) {
+            (void)just_table_rawset(
+                &vm->heap,
+                state,
+                JUST_OBJ(k_i),
+                JUST_NUMBER((double)(target->array_capacity + hash_idx))
+            );
             just_vm_push(vm, e->key);
             just_vm_push(vm, e->value);
             return 2;
@@ -419,6 +465,11 @@ static int native_pcall(JustVM* vm, int arg_count, JustValue* args) {
         return 2;
     }
 
+    // Unrecoverable sandbox errors (OOM, TIMEOUT, INTERRUPTED) cannot be caught by pcall!
+    if (vm->fatal_error != JUST_INTERPRET_OK) {
+        return -1;
+    }
+
     just_vm_close_upvalues(t, t->stack + saved_stack_offset);
     t->frame_count = saved_frames;
     t->stack_top = t->stack + saved_stack_offset;
@@ -468,10 +519,10 @@ static int native_xpcall(JustVM* vm, int arg_count, JustValue* args) {
         return 2;
     }
 
-    just_vm_close_upvalues(t, t->stack + saved_stack_offset);
-    t->frame_count = saved_frames;
-    t->stack_top = t->stack + saved_stack_offset;
-    vm->temp_root_count = saved_temp_roots;
+    // Unrecoverable sandbox errors (OOM, TIMEOUT, INTERRUPTED) cannot be caught by xpcall!
+    if (vm->fatal_error != JUST_INTERPRET_OK) {
+        return -1;
+    }
 
     JustValue err_val = !JUST_IS_NIL(vm->error_value)
         ? vm->error_value
@@ -479,15 +530,26 @@ static int native_xpcall(JustVM* vm, int arg_count, JustValue* args) {
     vm->error_value = JUST_NIL();
     vm->error_message[0] = '\0';
 
+    // Run handler BEFORE unwinding so `debug.traceback(err)` sees the failing call stack!
     JustValue handled = err_val;
+    just_vm_gc_push_root(vm, err_val);
     vm->pcall_depth++;
     bool h_ok = just_vm_call_sync(vm, handler, 1, &err_val, &handled);
     vm->pcall_depth--;
+
+    if (!h_ok && vm->fatal_error != JUST_INTERPRET_OK) {
+        return -1;
+    }
+
+    // Now unwind the failed call's frames & stack back to the xpcall boundary.
+    just_vm_close_upvalues(t, t->stack + saved_stack_offset);
+    t->frame_count = saved_frames;
+    t->stack_top = t->stack + saved_stack_offset;
+    vm->temp_root_count = saved_temp_roots;
+
     if (!h_ok) {
-        just_vm_close_upvalues(t, t->stack + saved_stack_offset);
-        t->frame_count = saved_frames;
-        t->stack_top = t->stack + saved_stack_offset;
         handled = JUST_OBJ(just_string_from_cstr(&vm->heap, "error in error handler"));
+        vm->error_value = JUST_NIL();
         vm->error_message[0] = '\0';
     }
 

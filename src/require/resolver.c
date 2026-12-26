@@ -25,6 +25,11 @@ bool just_require_load_std(JustVM* vm, const char* subname, JustValue* out_expor
     } else if (strcmp(subname, "std/table") == 0) {
         mod = just_build_std_table(vm);
     } else if (strcmp(subname, "std/io") == 0) {
+        if (!vm->allow_io) {
+            vm->heap.gc_suppress_depth--;
+            just_vm_runtime_error(vm, "std/io is disabled in sandbox mode.");
+            return false;
+        }
         mod = just_build_std_io(vm);
     } else if (strcmp(subname, "std/os") == 0) {
         mod = just_build_std_os(vm);
@@ -34,6 +39,8 @@ bool just_require_load_std(JustVM* vm, const char* subname, JustValue* out_expor
         mod = just_build_std_coroutine(vm);
     } else if (strcmp(subname, "std/task") == 0) {
         mod = just_build_std_task(vm);
+    } else if (strcmp(subname, "std/debug") == 0) {
+        mod = just_build_std_debug(vm);
     }
 
     if (mod == nullptr) {

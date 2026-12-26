@@ -17,6 +17,7 @@ typedef enum : uint8_t {
     TOK_DOT_DOT_DOT,
     TOK_DOT_DOT_EQUAL,
     TOK_COLON,
+    TOK_COLON_EQUAL,
     TOK_SEMICOLON,
     TOK_QUESTION,
     TOK_QUESTION_DOT,
@@ -72,7 +73,6 @@ typedef enum : uint8_t {
 
     // Keywords
     TOK_PUBLIC,
-    TOK_LOCAL,
     TOK_CONST,
     TOK_READONLY,
     TOK_FUNCTION,

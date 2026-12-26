@@ -1,17 +1,17 @@
 // Milestone 10 — Expanded Standard Library & Primitive Methods verification
 
-str   = require("std/string")
-tbl   = require("std/table")
-math  = require("std/math")
-json  = require("std/json")
-os    = require("std/os")
-io    = require("std/io")
+str   := require("std/string")
+tbl   := require("std/table")
+math  := require("std/math")
+json  := require("std/json")
+os    := require("std/os")
+io    := require("std/io")
 
 // ============================================================
 // 1. Primitive Methods (string & number)
 // ============================================================
-s = "  Hello, JustScript!  "
-clean = s:trim():lower()
+s := "  Hello, JustScript!  "
+clean := s:trim():lower()
 assert(clean == "hello, justscript!")
 assert(clean:starts_with("hello"))
 assert(clean:ends_with("!"))
@@ -30,15 +30,15 @@ assert((2):pow(10) == 1024)
 // Protected/locked primitive metatables
 assert(getmetatable("hi") == "locked")
 assert(getmetatable(42) == "locked")
-ok_patch, _ = pcall(() => { str.foo = 1 })
+ok_patch, _ := pcall(() => { str.foo = 1 })
 assert(!ok_patch)
 
 // ============================================================
 // 2. std/string
 // ============================================================
-parts = str.split("one::two::three", "::")
+parts := str.split("one::two::three", "::")
 assert(#parts == 3 && parts[0] == "one" && parts[1] == "two" && parts[2] == "three")
-chars = str.split("abc", "")
+chars := str.split("abc", "")
 assert(#chars == 3 && chars[0] == "a" && chars[2] == "c")
 
 assert(str.replace("foo bar foo bar foo", "foo", "baz") == "baz bar baz bar baz")
@@ -67,15 +67,15 @@ assert(str.format("%c%c", 79, 75) == "OK")
 // ============================================================
 // 3. std/table
 // ============================================================
-arr = [10, 30]
+arr := [10, 30]
 tbl.insert(arr, 20, 1)
 tbl.insert(arr, 5, 0)
 tbl.insert(arr, 40)
 assert(#arr == 5 && arr[0] == 5 && arr[1] == 10 && arr[2] == 20 && arr[3] == 30 && arr[4] == 40)
 
-rem_mid = tbl.remove(arr, 2)
+rem_mid := tbl.remove(arr, 2)
 assert(rem_mid == 20 && #arr == 4 && arr[2] == 30)
-rem_end = tbl.remove(arr)
+rem_end := tbl.remove(arr)
 assert(rem_end == 40 && #arr == 3)
 assert(tbl.remove(arr, 99) == nil)
 
@@ -84,21 +84,21 @@ assert(tbl.find(arr, 30, 3) == nil)
 assert(tbl.concat(arr, "-") == "5-10-30")
 assert(tbl.concat(arr, ",", 1, 2) == "10,30")
 
-nums = [5, 1, 4, 2, 3]
-sorted_ref = tbl.sort(nums)
+nums := [5, 1, 4, 2, 3]
+sorted_ref := tbl.sort(nums)
 assert(sorted_ref == nums)
 assert(tbl.concat(nums, ",") == "1,2,3,4,5")
 
 tbl.sort(nums, (a, b) => a > b)
 assert(tbl.concat(nums, ",") == "5,4,3,2,1")
 
-words = ["pear", "apple", "banana"]
+words := ["pear", "apple", "banana"]
 tbl.sort(words)
 assert(tbl.concat(words, ",") == "apple,banana,pear")
 
 // table.values
-kv = { a: 1, b: 2 }
-vals = tbl.values(kv)
+kv := { a: 1, b: 2 }
+vals := tbl.values(kv)
 assert(#vals == 2 && (vals[0] + vals[1]) == 3)
 
 // table.clear
@@ -108,17 +108,17 @@ tbl.insert(nums, 99)
 assert(#nums == 1 && nums[0] == 99)
 
 // table.freeze & table.isfrozen
-f = { x: 1 }
+f := { x: 1 }
 assert(!tbl.isfrozen(f))
 tbl.freeze(f)
 assert(tbl.isfrozen(f))
-ok_f, _ = pcall(() => { f.x = 2 })
+ok_f, _ := pcall(() => { f.x = 2 })
 assert(!ok_f)
 
 // table.pack & table.unpack
-packed = tbl.pack("a", "b", "c", "d")
+packed := tbl.pack("a", "b", "c", "d")
 assert(#packed == 4)
-u0, u1, u2 = tbl.unpack(packed, 1, 3)
+u0, u1, u2 := tbl.unpack(packed, 1, 3)
 assert(u0 == "b" && u1 == "c" && u2 == "d")
 
 // ============================================================
@@ -146,9 +146,9 @@ assert(math.lerp(10, 20, 0.5) == 15)
 
 // Deterministic xoshiro256** PRNG
 math.randomseed(42)
-r_a = math.random()
-r_b = math.random(10)
-r_c = math.random(5, 8)
+r_a := math.random()
+r_b := math.random(10)
+r_c := math.random(5, 8)
 assert(r_a >= 0 && r_a < 1)
 assert(r_b >= 1 && r_b <= 10)
 assert(r_c >= 5 && r_c <= 8)
@@ -161,7 +161,7 @@ assert(math.random(5, 8) == r_c)
 // ============================================================
 // 5. std/json
 // ============================================================
-obj = {
+obj := {
     active: true,
     count: 42,
     empty: {},
@@ -169,36 +169,36 @@ obj = {
     nothing: nil,
     tags: ["dev", "c23"],
 }
-enc = json.encode(obj)
-dec = json.decode(enc)
+enc := json.encode(obj)
+dec := json.decode(enc)
 assert(dec.active == true)
 assert(dec.count == 42)
 assert(dec.name == "Alice\n\"Dev\"")
 assert(dec.tags[0] == "dev" && dec.tags[1] == "c23")
 
-pretty = json.encode({ b: [1, 2], a: "ok" }, true)
+pretty := json.encode({ b: [1, 2], a: "ok" }, true)
 assert(pretty:contains("\n  \"a\": \"ok\""))
-dec_pretty = json.decode(pretty)
+dec_pretty := json.decode(pretty)
 assert(dec_pretty.a == "ok" && dec_pretty.b[1] == 2)
 
 // Unicode escape & surrogate pair decoding
-u_dec = json.decode("{\"a\":\"\\u0041\",\"emoji\":\"\\uD83D\\uDE00\"}")
+u_dec := json.decode("{\"a\":\"\\u0041\",\"emoji\":\"\\uD83D\\uDE00\"}")
 assert(u_dec.a == "A")
 assert(#u_dec.emoji == 4)
 
 // Cycle detection & invalid JSON errors
-cyc = {}
+cyc := {}
 cyc.self = cyc
-ok_cyc, _ = pcall(() => json.encode(cyc))
+ok_cyc, _ := pcall(() => json.encode(cyc))
 assert(!ok_cyc)
 
-ok_nan, _ = pcall(() => json.encode(0 / 0))
+ok_nan, _ := pcall(() => json.encode(0 / 0))
 assert(!ok_nan)
 
-ok_bad1, _ = pcall(() => json.decode("{bad}"))
+ok_bad1, _ := pcall(() => json.decode("{bad}"))
 assert(!ok_bad1)
 
-ok_bad2, _ = pcall(() => json.decode("123 trailing"))
+ok_bad2, _ := pcall(() => json.decode("123 trailing"))
 assert(!ok_bad2)
 
 // ============================================================
@@ -209,7 +209,7 @@ assert(os.date("!%Y-%m-%d", 0) == "1970-01-01")
 assert(os.platform() == "linux")
 assert(tbl.isfrozen(os.args))
 
-tmp_path = "/tmp/justscript_m10_io_test.txt"
+tmp_path := "/tmp/justscript_m10_io_test.txt"
 assert(io.write_file(tmp_path, "line1\n"))
 assert(io.append_file(tmp_path, "line2\n"))
 assert(io.file_exists(tmp_path))
@@ -217,7 +217,7 @@ assert(io.read_file(tmp_path) == "line1\nline2\n")
 assert(io.remove(tmp_path))
 assert(!io.file_exists(tmp_path))
 
-entries = io.list_dir("src/stdlib")
+entries := io.list_dir("src/stdlib")
 assert(tbl.find(entries, "std_json.c") != nil)
 
 return "ok-08"

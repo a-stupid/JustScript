@@ -35,6 +35,7 @@ typedef struct {
 
 typedef struct {
     JustHeap* heap;
+    JustObjString* source_name;
     ModuleSym syms[JUST_MAX_MODULE_SYMS];
     size_t sym_count;
     JustCompileResult result;
@@ -102,6 +103,7 @@ void just_comp_emit_store_var(
     Compiler* c,
     const JustIdent* ident,
     uint8_t modifiers,
+    bool is_decl,
     bool keep_value,
     int line
 );

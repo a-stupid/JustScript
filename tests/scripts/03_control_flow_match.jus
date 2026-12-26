@@ -1,11 +1,11 @@
 // 03_control_flow_match.jus — Nested loops, break/continue, do-while, match, mutual recursion
 
 // 1. Nested loops: inner break/continue must NOT affect outer loop
-outer_hits = 0
-inner_sum = 0
+outer_hits := 0
+inner_sum := 0
 for i = 0, 3 {
     outer_hits += 1
-    local j = 0
+    j := 0
     while (j < 10) {
         j += 1
         if (j == 2) { continue }
@@ -17,22 +17,22 @@ assert(outer_hits == 4, "outer loop ran 4 times")
 assert(inner_sum == 32, "inner loop sum 4 * 8 = 32")
 
 // 1b. Luau-style numeric for with custom & negative step + generalized table iteration
-step_sum = 0
+step_sum := 0
 for i = 10, 0, -2 {
     step_sum += i // 10 + 8 + 6 + 4 + 2 + 0 = 30
 }
 assert(step_sum == 30, "negative step sum")
 
-gen_sum = 0
-scores = { a: 10, b: 20, c: 30 }
+gen_sum := 0
+scores := { a: 10, b: 20, c: 30 }
 for k, v in scores {
     gen_sum += v
 }
 assert(gen_sum == 60, "generalized table iteration")
 
 // 2. do ... while with continue (must jump to condition, not infinite loop!)
-dw_count = 0
-dw_sum = 0
+dw_count := 0
+dw_sum := 0
 do {
     dw_count += 1
     if (dw_count == 2) { continue }
@@ -62,18 +62,18 @@ assert(describe("hello") == "greeting", "match string")
 assert(describe(99) == "other:99", "match wildcard")
 
 // 4. match without wildcard returns nil when nothing matches
-unmatched = match (42) {
+unmatched := match (42) {
     1 => "one",
     2 => "two"
 }
 assert(unmatched == nil, "match without wildcard returns nil")
 
 // 5. Nested match & block arm side effects
-log = ""
+log := ""
 match ("outer") {
     "outer" => {
         log ..= "A"
-        local inner = match (2) {
+        inner := match (2) {
             1 => "one",
             2 => "two",
             _ => "?"
@@ -84,7 +84,7 @@ match ("outer") {
 assert(log == "A-two", "nested match with block arm")
 
 // 6. Mutual recursion (even / odd)
-is_odd = nil
+is_odd := nil
 function is_even(n) {
     if (n == 0) { return true }
     return is_odd(n - 1)

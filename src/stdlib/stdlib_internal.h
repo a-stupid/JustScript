@@ -34,5 +34,6 @@ static inline void just_stdlib_set_num(
 [[nodiscard]] JustObjTable* just_build_std_json(JustVM* vm);
 [[nodiscard]] JustObjTable* just_build_std_coroutine(JustVM* vm);
 [[nodiscard]] JustObjTable* just_build_std_task(JustVM* vm);
+[[nodiscard]] JustObjTable* just_build_std_debug(JustVM* vm);
 
 #endif // JUST_STDLIB_INTERNAL_H

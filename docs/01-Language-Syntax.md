@@ -58,18 +58,23 @@ status: draft
 รูปแบบทั่วไปของ declaration ใน JustScript คือ:
 
 ```ebnf
-variable_decl ::= [modifiers] IDENT "=" expr
+variable_decl ::= IDENT ":=" expr
+                | modifiers IDENT ("=" | ":=") expr
+assignment    ::= IDENT "=" expr
 function_decl ::= [modifiers] "function" IDENT "(" [param_list] ")" block
 ```
 
-*(ดูรายละเอียด modifiers ทั้ง 4 ตัวได้ที่ [[02-Modifiers-and-Scoping]])*
+*(ดูรายละเอียด modifiers ทั้ง 3 ตัวและกฎ `:=` vs `=` ได้ที่ [[02-Modifiers-and-Scoping]])*
 
 ```js
-// ตัวแปรทั่วไป (ไม่มี let)
-count = 0
-name = "JustScript"
+// ประกาศตัวแปรใหม่ด้วย := (ไม่มี let หรือ local)
+count := 0
+name := "JustScript"
 
-// ใส่ modifier
+// แก้ไขค่าตัวแปรที่มีอยู่แล้วด้วย =
+count = count + 1
+
+// ใส่ modifier (ใช้ = หรือ := ก็ได้)
 public const PI = 3.14159
 public readonly config = { debug: false }
 
@@ -80,12 +85,12 @@ function add(a, b) {
 
 // ฟังก์ชันพร้อม modifiers
 public const function Vec(x, y) {
-    local t = { x: x, y: y }
+    t := { x: x, y: y }
     return setmetatable(t, vec_mt)
 }
 
 // Anonymous function (function expression)
-vec_mt = {}
+vec_mt := {}
 vec_mt.__tostring = function(self) {
     return "(" + self.x + ", " + self.y + ")"
 }
@@ -99,7 +104,7 @@ vec_mt.__index = function(self, key) {
 รองรับการประกาศและเรียก method แบบ Lua บน Table + Metatable:
 
 ```js
-Signal = {}
+Signal := {}
 Signal.__index = Signal
 
 function Signal.Once(self, cb) {

@@ -23,6 +23,10 @@ struct JustHeap {
     void* gc_userdata;
     int gc_suppress_depth;
     size_t gc_collections;
+
+    // Sandbox memory cap (0 = unlimited)
+    size_t max_memory_bytes;
+    bool oom_triggered;
 };
 
 void just_heap_init(JustHeap* heap);

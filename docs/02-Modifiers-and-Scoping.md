@@ -17,14 +17,13 @@ status: draft
 
 ---
 
-## 1. 4 Modifiers ของ JustScript
+## 1. 3 Modifiers ของ JustScript
 
-JustScript มี modifier เพียง **4 ตัว** เท่านั้น โดยตัด `let`, `private`, และ `global` ออกทั้งหมด:
+JustScript มี modifier เพียง **3 ตัว** เท่านั้น โดยตัด `let`, `local`, `private`, และ `global` ออกทั้งหมด และใช้ **`:=` (declare)** คู่กับ **`=` (assign)** แบบ Go / Odin แทน:
 
 | Modifier | ขอบเขตที่ใช้ได้ | ความหมาย |
 |---|---|---|
 | **`public`** | Module top-level | Export ตัวแปรหรือฟังก์ชันให้โมดูลอื่นเรียกใช้ได้ |
-| **`local`** | Block / Function | บังคับประกาศตัวแปรใหม่ใน scope ปัจจุบัน (shadow ตัวแปรชื่อเดียวกันข้างนอกได้) |
 | **`const`** | ทุก scope | ห้าม assign ทับตัวแปรหรือชื่อฟังก์ชันนี้ |
 | **`readonly`** | ทุก scope | ล็อกโครงสร้างภายในของ `table` ห้ามแก้ไข/เพิ่ม/ลบ key |
 
@@ -35,38 +34,47 @@ JustScript มี modifier เพียง **4 ตัว** เท่านั้
 
 ---
 
-## 2. การทำงานของ Assignment เมื่อไม่มี `let`
+## 2. การประกาศ (`:=`) vs การกำหนดค่าใหม่ (`=`) แบบ Go / Odin
 
-เมื่อเขียน `x = expr` โดยไม่มี modifier:
+เมื่อไม่มี `let` และ `local`, JustScript แยกเจตนาอย่างชัดเจนด้วยตัวดำเนินการ:
+- **`:=`** — **ประกาศตัวแปรใหม่**ใน scope ปัจจุบันเสมอ (สามารถ shadow ตัวแปรชื่อเดียวกันจาก outer scope ได้; แต่ห้ามประกาศซ้ำชื่อเดิมใน scope เดียวกัน ยกเว้น blank identifier `_`)
+- **`=`** — **แก้ไขค่าตัวแปรที่มีอยู่แล้ว** (ค้นหาจาก local → upvalue → module; หากไม่มีอยู่จริงจะ error ทันทีเพื่อป้องกัน typo)
+- **Modifiers (`public`, `const`, `readonly`)** — เป็นการประกาศเสมอ จึงใช้ได้ทั้ง `=` และ `:=` (เช่น `const PI = 3.14` หรือ `public count := 0`)
 
 ```mermaid
 flowchart TD
-    A["พบคำสั่ง: x = expr"] --> B{"มี modifier local หรือไม่?"}
-    B -- "ใช่ (local x = expr)" --> C["สร้างตัวแปรใหม่ใน scope ปัจจุบันเสมอ"]
-    B -- "ไม่ใช่" --> D{"พบ x ใน scope ปัจจุบันหรือ scope ที่ครอบอยู่หรือไม่?"}
-    D -- "พบ" --> E{"x เป็น const หรือไม่?"}
-    E -- "ใช่" --> F["Error: Cannot reassign const variable"]
-    E -- "ไม่ใช่" --> G["อัปเดตค่าของ x ตัวเดิม"]
-    D -- "ไม่พบ" --> H["สร้างตัวแปรใหม่ใน scope ปัจจุบัน"]
+    A["พบคำสั่งตัวแปร"] --> B{"ใช้ := หรือมี modifier หรือไม่?"}
+    B -- "ใช่ (x := expr หรือ const x = expr)" --> C{"มี x ใน scope เดียวกันแล้วหรือไม่? (ยกเว้น _)"}
+    C -- "มีแล้ว" --> D["Compile Error: Variable already declared in this scope"]
+    C -- "ยังไม่มี" --> E["สร้างตัวแปรใหม่ใน scope ปัจจุบัน (shadow ตัวนอกได้)"]
+    B -- "ไม่ใช่ (x = expr)" --> F{"พบ x ใน scope ปัจจุบันหรือ scope ที่ครอบอยู่หรือไม่?"}
+    F -- "พบ" --> G{"x เป็น const หรือไม่?"}
+    G -- "ใช่" --> H["Compile Error: Cannot reassign const variable"]
+    G -- "ไม่ใช่" --> I["อัปเดตค่าของ x ตัวเดิม"]
+    F -- "ไม่พบ" --> J["Runtime Error: Undefined variable (use ':=' to declare)"]
 ```
 
-### ตัวอย่าง `local` vs ไม่มี `local`
+### ตัวอย่าง `:=` vs `=`
 
 ```js
-count = 10
+count := 10
 
 function update_outer() {
     count = 20          // แก้ไข count ของโมดูล (กลายเป็น 20)
 }
 
 function use_shadow() {
-    local count = 99    // สร้าง count ใหม่เฉพาะในฟังก์ชันนี้ ไม่กระทบตัวข้างนอก
+    count := 99         // สร้าง count ใหม่เฉพาะในฟังก์ชันนี้ ไม่กระทบตัวข้างนอก
     print(count)        // 99
 }
 
 update_outer()
 use_shadow()
 print(count)            // 20
+
+// Blank identifier '_' สามารถใช้ซ้ำใน scope เดียวกันได้ (เช่นตอนรับค่า pcall)
+ok1, _ := pcall(f1)
+ok2, _ := pcall(f2)
 ```
 
 ---
@@ -110,7 +118,7 @@ CONFIG = {}           // Error!
 | `public readonly` | `public readonly data = {}` | ใช่ | Export table ที่ห้ามแก้ไส้ใน |
 | `public const readonly` | `public const readonly CFG = {}` | ใช่ | ล็อกทั้ง binding และไส้ใน |
 | `public const function` | `public const function Vec(x, y) {}` | ใช่ | Export ฟังก์ชันที่ห้าม assign ทับ |
-| `local const` | `local const tmp = 5` | ใช่ | ตัวแปร local คงที่ |
-| `local readonly` | `local readonly t = { a: 1 }` | ใช่ | Table local ที่ห้ามแก้ไส้ใน |
-| `public local` | `public local x = 1` | **ไม่** | ขัดแย้งกัน (`public` ใช้ได้เฉพาะ top-level) |
+| `const` ใน block/function | `const tmp = 5` | ใช่ | ตัวแปร local คงที่ |
+| `readonly` ใน block/function | `readonly t = { a: 1 }` | ใช่ | Table local ที่ห้ามแก้ไส้ใน |
+| `public` ใน block/function | `{ public x = 1 }` | **ไม่** | `public` ใช้ได้เฉพาะ module top-level |
 | `readonly function` | `readonly function f() {}` | **ไม่** | `readonly` ใช้กับค่า table เท่านั้น (ใช้ `const` แทน) |

@@ -2,7 +2,7 @@
 
 // 1. 3-level nested closure capturing the same mutable upvalue
 function make_bank(initial) {
-    local balance = initial
+    balance := initial
     function make_ops() {
         return {
             deposit: function(n) {
@@ -21,13 +21,13 @@ function make_bank(initial) {
     return make_ops()
 }
 
-acct = make_bank(100)
+acct := make_bank(100)
 assert(acct.deposit(50) == 150, "deposit")
 assert(acct.withdraw(30) == 120, "withdraw")
 assert(acct.get() == 120, "shared upvalue get")
 
 // 2. Closures created inside a loop must capture each iteration's loop variable directly!
-fns = []
+fns := []
 for i = 0, 4 {
     fns[i] = function() { return i * 10 }
 }
@@ -38,9 +38,9 @@ assert(fns[3]() == 30, "loop capture 3")
 assert(fns[4]() == 40, "loop capture 4")
 
 // 3. Upvalue closed on `break` and `continue`
-saved = nil
+saved := nil
 for i = 0, 9 {
-    local v = i + 100
+    v := i + 100
     if (i == 4) {
         saved = function() { return v }
         break
@@ -49,11 +49,11 @@ for i = 0, 9 {
 assert(saved() == 104, "upvalue closed cleanly on break")
 
 // 4. Local shadowing across nested blocks
-x = 1
+x := 1
 {
-    local x = 2
+    x := 2
     {
-        local x = 3
+        x := 3
         assert(x == 3, "innermost shadow")
     }
     assert(x == 2, "middle shadow")
@@ -64,13 +64,13 @@ assert(x == 1, "outer x untouched")
 function flex(a, b, c) {
     return a, b, c
 }
-r1, r2, r3 = flex(10)
+r1, r2, r3 := flex(10)
 assert(r1 == 10 && r2 == nil && r3 == nil, "missing args padded with nil")
 r1, r2, r3 = flex(1, 2, 3, 4, 5)
 assert(r1 == 1 && r2 == 2 && r3 == 3, "extra args trimmed")
 
 // 6. 3-way swap
-a, b, c = 1, 2, 3
+a, b, c := 1, 2, 3
 a, b, c = c, a, b
 assert(a == 3 && b == 1 && c == 2, "3-way swap")
 

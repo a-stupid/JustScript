@@ -1,15 +1,15 @@
 {
-    local coroutine = require("std/coroutine")
-    local co = coroutine.create(function(n) {
+    coroutine := require("std/coroutine")
+    co := coroutine.create(function(n) {
         for i = 1, n {
             coroutine.yield(i)
         }
         return 0
     })
 
-    local sum = 0
+    sum := 0
     for i = 1, 200000 {
-        local ok, v = coroutine.resume(co, 200000)
+        ok, v := coroutine.resume(co, 200000)
         sum += v
     }
     print(sum)

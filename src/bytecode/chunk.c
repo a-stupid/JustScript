@@ -95,6 +95,14 @@ static size_t jump_instruction(const char* name, int sign, const JustChunk* chun
     return offset + 3;
 }
 
+static size_t for_jump_instruction(const char* name, int sign, const JustChunk* chunk, size_t offset) {
+    uint8_t base = chunk->code[offset + 1];
+    uint16_t jump = (uint16_t)(((uint16_t)chunk->code[offset + 2] << 8) | chunk->code[offset + 3]);
+    size_t target = (sign > 0) ? (offset + 4 + jump) : (offset + 4 - jump);
+    printf("%-18s base=%u %4zu -> %zu\n", name, (unsigned)base, offset, target);
+    return offset + 4;
+}
+
 void just_chunk_disassemble(const JustChunk* chunk, const char* name) {
     printf("== %s ==\n", name);
     for (size_t offset = 0; offset < chunk->count;) {
@@ -128,6 +136,7 @@ size_t just_chunk_disassemble_instruction(const JustChunk* chunk, size_t offset)
         case OP_GET_MODULE:     return constant_instruction("OP_GET_MODULE", chunk, offset);
         case OP_GET_MODULE_OPT: return constant_instruction("OP_GET_MODULE_OPT", chunk, offset);
         case OP_SET_MODULE:     return constant_instruction("OP_SET_MODULE", chunk, offset);
+        case OP_ASSIGN_MODULE:  return constant_instruction("OP_ASSIGN_MODULE", chunk, offset);
         case OP_EXPORT_PUBLIC: return constant_instruction("OP_EXPORT_PUBLIC", chunk, offset);
         case OP_MAKE_READONLY: return simple_instruction("OP_MAKE_READONLY", offset);
         case OP_MAKE_ENUM:     return simple_instruction("OP_MAKE_ENUM", offset);
@@ -168,6 +177,8 @@ size_t just_chunk_disassemble_instruction(const JustChunk* chunk, size_t offset)
         case OP_JUMP_IF_FALSE: return jump_instruction("OP_JUMP_IF_FALSE", 1, chunk, offset);
         case OP_JUMP_IF_TRUE:  return jump_instruction("OP_JUMP_IF_TRUE", 1, chunk, offset);
         case OP_LOOP:          return jump_instruction("OP_LOOP", -1, chunk, offset);
+        case OP_FORPREP:       return for_jump_instruction("OP_FORPREP", 1, chunk, offset);
+        case OP_FORLOOP:       return for_jump_instruction("OP_FORLOOP", -1, chunk, offset);
 
         case OP_CLOSURE: {
             offset++;

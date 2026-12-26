@@ -22,8 +22,8 @@ status: draft
 ## Map of Content (สารบัญเอกสาร)
 
 ### 1. การออกแบบภาษา (Language Design)
-- [[01-Language-Syntax]] — ไวยากรณ์หลัก `{ }`, ไม่มี `let`, optional `;`, `function`, operators, control flow, Luau-style `for`
-- [[02-Modifiers-and-Scoping]] — กฎของ 4 Modifiers (`public`, `local`, `const`, `readonly`) และระบบ Module Scope
+- [[01-Language-Syntax]] — ไวยากรณ์หลัก `{ }`, ไม่มี `let`/`local`, `:=` vs `=`, optional `;`, `function`, operators, control flow, Luau-style `for`
+- [[02-Modifiers-and-Scoping]] — กฎของ 3 Modifiers (`public`, `const`, `readonly`), `:=` vs `=` แบบ Go/Odin และระบบ Module Scope
 - [[03-Tables-and-Metatables]] — โครงสร้าง `Table` และระบบ `Metatable` แบบ Lua ตั้งแต่ Day 1
 - [[04-Coroutine-Library]] — ไลบรารีมาตรฐาน `coroutine` สำหรับการทำงานแบบ cooperative concurrency
 - [[07-Module-System-and-Require]] — ระบบโมดูล `require` (`std/`, `self/` สำหรับ `init.jus`, `./`, `../`, และชื่อแพ็กเกจตรงๆ)
@@ -35,7 +35,7 @@ status: draft
 - [[05-VM-Architecture]] — โครงสร้าง Stack-based VM, Bytecode, Value representation, Closures และ Upvalues
 - [[06-Tracing-GC]] — ระบบ Tri-color Mark-and-Sweep Tracing Garbage Collector ในภาษา C
 - [[09-Roadmap]] — แผนการพัฒนาแบบละเอียด (Milestone 0–13)
-- [[10-Analyzer-and-LSP]] — สถาปัตยกรรม Static Analyzer (`just check`) และ LSP Server (`just-ls`)
+- [[10-Analyzer-and-LSP]] — สถาปัตยกรรม Static Analyzer (`just check`) และ LSP Server (`just-ls`) แบบ Hybrid 5 ชั้น (CST + HIR/CFG + Recursive Shape Graph + Incremental Cache)
 - [[13-Runtime-Debugging-and-Optimization]] — Stack Trace, `std/debug`, Weak Tables (`__mode`), Advanced Metatables และแผน VM Optimization จากผล Benchmark
 - [[14-Embedding-and-Sandbox-Safety]] — Public C Embedding API (Value/Handle-based ใช้ง่ายกว่า Lua), `JustUserdata`, Capability Sandbox และตัวกันค้าง/OOM/Bomb 4 ชั้น
 
@@ -46,13 +46,13 @@ status: draft
 | หัวข้อ | การตัดสินใจออกแบบ |
 |---|---|
 | **Type System** | ไม่มี Static Type / Type Annotation (Dynamic Runtime Values) |
-| **Syntax Style** | C-like `{ }`, ไม่บังคับ `;`, ไม่มี keyword `let` |
-| **Modifiers** | มีแค่ 4 ตัว: `public`, `local`, `const`, `readonly` |
+| **Syntax Style** | C-like `{ }`, ไม่บังคับ `;`, ใช้ `:=` (ประกาศ) vs `=` (แก้ไขค่า) แบบ Go/Odin |
+| **Modifiers** | มีแค่ 3 ตัว: `public`, `const`, `readonly` |
 | **Visibility** | Private by default (ใน module เดียวกันมองเห็นกันหมด, `public` เพื่อ export) |
-| **Data Structure** | `Table` เป็นโครงสร้างข้อมูลหลัก (Array + Map + Object) |
+| **Data Structure** | `Table` เป็นโครงสร้างข้อมูลหลัก (Hybrid Array + Hash Map + Object) |
 | **Extensibility** | First-class **Metatable** แบบ Lua ตั้งแต่ต้น |
 | **Concurrency** | Built-in **`coroutine` library** (Stackful, Asymmetric) |
-| **Implementation** | ภาษา **C**, Stack-based VM + Tracing GC |
+| **Implementation** | ภาษา **C23**, Stack-based VM (64-bit NaN-boxing + Computed-goto) + Tracing GC |
 | **File Extension** | `.jus` |
 
 ---

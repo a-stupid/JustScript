@@ -32,11 +32,11 @@ static void test_tables_arrays_and_readonly(void) {
     just_vm_init(&vm);
 
     const char* src =
-        "key = 'dynamic'\n"
-        "obj = { x: 10, [key]: 20 }\n"
+        "key := 'dynamic'\n"
+        "obj := { x: 10, [key]: 20 }\n"
         "obj.x += 5\n"
         "obj['dynamic'] *= 2\n"
-        "arr = [10, 20, 30]\n"
+        "arr := [10, 20, 30]\n"
         "arr[1] += 5\n"
         "obj.x + obj.dynamic + arr[1] + #arr + #'abc'\n"; // 15 + 40 + 25 + 3 + 3 = 86
 
@@ -56,7 +56,7 @@ static void test_vec2_metatable_and_typeof(void) {
 
     // Exact Vector2 pattern from docs/03-Tables-and-Metatables.md!
     const char* src =
-        "vec_mt = {}\n"
+        "vec_mt := {}\n"
         "vec_mt.__type = 'Vec2'\n"
         "vec_mt.__add = function(a, b) {\n"
         "    return setmetatable({ x: a.x + b.x, y: a.y + b.y }, vec_mt)\n"
@@ -77,15 +77,15 @@ static void test_vec2_metatable_and_typeof(void) {
         "    return self.x * self.x + self.y * self.y\n"
         "}\n"
         "public const function Vec(x, y) {\n"
-        "    local v = { x: x, y: y }\n"
+        "    v := { x: x, y: y }\n"
         "    return setmetatable(v, vec_mt)\n"
         "}\n"
-        "a = Vec(3, 4)\n"
-        "b = Vec(1, 2)\n"
-        "c = a + b\n"
-        "neg = -b\n"
-        "same = (c == Vec(4, 6))\n"
-        "raw_eq = rawequal(c, Vec(4, 6))\n"
+        "a := Vec(3, 4)\n"
+        "b := Vec(1, 2)\n"
+        "c := a + b\n"
+        "neg := -b\n"
+        "same := (c == Vec(4, 6))\n"
+        "raw_eq := rawequal(c, Vec(4, 6))\n"
         "tostring(c) .. '|' .. a.length_sq(a) .. '|' .. type(a) .. '|' .. typeof(a) .. '|' .. same .. '|' .. raw_eq .. '|' .. tostring(neg)\n";
 
     JustValue res = eval_ok(&vm, src);
@@ -94,9 +94,9 @@ static void test_vec2_metatable_and_typeof(void) {
 
     // Dynamic __type function + table-chain __index + __call + __newindex + bitwise __bor.
     const char* more =
-        "base = { tag: 'base-val' }\n"
-        "child = setmetatable({}, { __index: base })\n"
-        "counter_mt = {\n"
+        "base := { tag: 'base-val' }\n"
+        "child := setmetatable({}, { __index: base })\n"
+        "counter_mt := {\n"
         "    __type: function(self) { return 'Counter<' .. self.n .. '>' },\n"
         "    __call: function(self, step) {\n"
         "        self.n += step\n"
@@ -105,8 +105,8 @@ static void test_vec2_metatable_and_typeof(void) {
         "    __len: function(self) { return self.n },\n"
         "    __bor: function(a, b) { return a.n | b.n }\n"
         "}\n"
-        "c1 = setmetatable({ n: 4 }, counter_mt)\n"
-        "c2 = setmetatable({ n: 2 }, counter_mt)\n"
+        "c1 := setmetatable({ n: 4 }, counter_mt)\n"
+        "c2 := setmetatable({ n: 2 }, counter_mt)\n"
         "c1(4)\n" // n becomes 8
         "child.tag .. '|' .. typeof(c1) .. '|' .. #c1 .. '|' .. (c1 | c2)\n";
 
@@ -118,7 +118,7 @@ static void test_vec2_metatable_and_typeof(void) {
     assert(vm.heap.bytes_allocated == 0);
 
     // Infinite __index cycle triggers depth guard cleanly.
-    expect_runtime_error("a = {}\nsetmetatable(a, { __index: a })\nx = a.missing\n");
+    expect_runtime_error("a := {}\nsetmetatable(a, { __index: a })\nx := a.missing\n");
 }
 
 static void test_pairs_and_ipairs(void) {
@@ -126,13 +126,13 @@ static void test_pairs_and_ipairs(void) {
     just_vm_init(&vm);
 
     const char* src =
-        "nums = [10, 20, 30, 40]\n"
-        "isum = 0\n"
+        "nums := [10, 20, 30, 40]\n"
+        "isum := 0\n"
         "for (i, v in ipairs(nums)) {\n"
         "    isum += i + v\n" // (0+10)+(1+20)+(2+30)+(3+40) = 106
         "}\n"
-        "map = { a: 1, b: 2, c: 3 }\n"
-        "psum = 0\n"
+        "map := { a: 1, b: 2, c: 3 }\n"
+        "psum := 0\n"
         "for (k, v in pairs(map)) {\n"
         "    psum += v\n" // 6
         "}\n"

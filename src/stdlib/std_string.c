@@ -323,6 +323,9 @@ static int str_repeat(JustVM* vm, int argc, JustValue* argv) {
         return -1;
     }
     size_t total = s->length * ucount;
+    if (!just_vm_check_string_cap(vm, total)) {
+        return -1;
+    }
     char* buf = JUST_ALLOCATE(&vm->heap, char, total + 1);
     for (size_t i = 0; i < ucount; i++) {
         memcpy(buf + i * s->length, s->chars, s->length);

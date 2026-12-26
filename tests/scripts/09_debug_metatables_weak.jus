@@ -1,0 +1,206 @@
+debug := require("std/debug")
+str := require("std/string")
+
+// ---------------------------------------------------------------------------
+// 1. std/debug: info, traceback, xpcall stack trace, getmetatable, memory
+// ---------------------------------------------------------------------------
+function inner_info(a, b) {
+    i1 := debug.info(1)
+    i2 := debug.info(2)
+    i_oob := debug.info(999)
+    return i1, i2, i_oob
+}
+
+function outer_info() {
+    a, b, c := inner_info(1, 2)
+    return a, b, c
+}
+
+i1, i2, i_oob := outer_info()
+assert(i1.name == "inner_info", "expected inner_info, got " .. tostring(i1.name))
+assert(i1.arity == 2, "expected arity 2")
+assert(i1.line > 0, "expected positive line")
+assert(type(i1.source) == "string", "expected source string")
+assert(i2.name == "outer_info", "expected outer_info, got " .. tostring(i2.name))
+assert(i2.arity == 0, "expected arity 0")
+assert(i_oob == nil, "out-of-range level must return nil")
+
+// debug.traceback with message and level
+function tb_leaf() {
+    return debug.traceback("custom-msg", 1), debug.traceback("skip-one", 2)
+}
+function tb_mid() {
+    a, b := tb_leaf()
+    return a, b
+}
+tb1, tb2 := tb_mid()
+assert(str.contains(tb1, "custom-msg"), "tb1 must contain custom message")
+assert(str.contains(tb1, "stack traceback:"), "tb1 must contain header")
+assert(str.contains(tb1, "in function 'tb_leaf'"), "tb1 must contain tb_leaf")
+assert(str.contains(tb1, "in function 'tb_mid'"), "tb1 must contain tb_mid")
+assert(str.contains(tb1, "in <script>"), "tb1 must contain <script>")
+assert(!str.contains(tb2, "in function 'tb_leaf'"), "level=2 must skip tb_leaf")
+assert(str.contains(tb2, "in function 'tb_mid'"), "level=2 must contain tb_mid")
+
+// Full stack trace inside xpcall handler (before unwind!)
+Signal := {}
+function Signal:Fire() {
+    x := nil
+    return x.boom
+}
+function on_hit(sig) {
+    return sig:Fire()
+}
+ok, trace := xpcall(function() {
+    return on_hit(Signal)
+}, function(err) {
+    return debug.traceback(err)
+})
+assert(!ok, "xpcall must catch nil index error")
+assert(str.contains(trace, "in function 'Fire'"), "xpcall trace must include method 'Fire': " .. trace)
+assert(str.contains(trace, "in function 'on_hit'"), "xpcall trace must include 'on_hit': " .. trace)
+assert(str.contains(trace, "in <anonymous>"), "xpcall trace must include <anonymous>: " .. trace)
+assert(str.contains(trace, "in <script>"), "xpcall trace must include <script>: " .. trace)
+
+// debug.memory()
+mem := debug.memory()
+assert(mem.bytes_allocated > 0, "bytes_allocated must be > 0")
+assert(mem.next_gc > 0, "next_gc must be > 0")
+assert(mem.collections >= 0, "collections must be >= 0")
+assert(mem.live_strings > 0, "live_strings must be > 0")
+
+// ---------------------------------------------------------------------------
+// 2. Advanced Metatables: __unm, __iter, __metatable lock + debug.getmetatable
+// ---------------------------------------------------------------------------
+Vec := {}
+Vec.__index = Vec
+Vec.__type = "Vec"
+function Vec.__unm(v) {
+    return setmetatable({ x: -v.x, y: -v.y }, Vec)
+}
+function Vec.new(x, y) {
+    return setmetatable({ x: x, y: y }, Vec)
+}
+
+v1 := Vec.new(3, -7)
+v2 := -v1
+assert(typeof(v2) == "Vec", "__unm must preserve Vec metatable")
+assert(v2.x == -3 && v2.y == 7, "__unm must negate components")
+
+// __iter custom iterator (and precedence over __call)
+Range := {}
+Range.__index = Range
+function Range.__call(self) {
+    return "called-directly"
+}
+function Range.__iter(self) {
+    cur := self.start
+    stop := self.stop
+    idx := 0
+    return function() {
+        if (cur > stop) {
+            return nil
+        }
+        out_i := idx
+        out_v := cur
+        idx += 1
+        cur += 1
+        return out_i, out_v
+    }
+}
+function Range.new(start, stop) {
+    return setmetatable({ start: start, stop: stop }, Range)
+}
+
+r := Range.new(10, 13)
+assert(r() == "called-directly", "__call must still work directly")
+sum_i := 0
+sum_v := 0
+for i, val in r {
+    sum_i += i
+    sum_v += val
+}
+assert(sum_i == 6, "expected 0+1+2+3=6, got " .. sum_i)
+assert(sum_v == 46, "expected 10+11+12+13=46, got " .. sum_v)
+
+// __metatable lock + debug.getmetatable bypass
+secret_mt := { __metatable: "protected", tag: 777 }
+locked_tbl := setmetatable({}, secret_mt)
+assert(getmetatable(locked_tbl) == "protected", "getmetatable must return __metatable value")
+assert(debug.getmetatable(locked_tbl) == secret_mt, "debug.getmetatable must return real metatable")
+assert(debug.getmetatable(locked_tbl).tag == 777, "real metatable must be readable via debug.getmetatable")
+
+ok_lock, err_lock := pcall(setmetatable, locked_tbl, {})
+assert(!ok_lock, "setmetatable on locked table must fail")
+assert(str.contains(err_lock, "protected metatable"), "unexpected error: " .. err_lock)
+
+// debug.getmetatable on primitives (strings and numbers)
+assert(getmetatable("hi") == "locked", "string metatable is locked")
+assert(type(debug.getmetatable("hi")) == "table", "debug.getmetatable('hi') must return real table")
+assert(getmetatable(42) == "locked", "number metatable is locked")
+assert(type(debug.getmetatable(42)) == "table", "debug.getmetatable(42) must return real table")
+
+// ---------------------------------------------------------------------------
+// 3. Weak Tables (__mode = "v", "k", "kv")
+// ---------------------------------------------------------------------------
+// 3a. Weak values ("v")
+weak_v := setmetatable({}, { __mode: "v" })
+strong_val := { name: "alive" }
+weak_v.keep = strong_val
+weak_v.drop = { name: "temp" }
+weak_v.num = 12345
+collectgarbage()
+assert(weak_v.keep == strong_val, "strongly referenced value must survive in __mode='v'")
+assert(weak_v.drop == nil, "unreferenced value must be cleared in __mode='v'")
+assert(weak_v.num == 12345, "primitive number value must survive in __mode='v'")
+
+// 3b. Weak keys ("k") + ephemeron semantics
+weak_k := setmetatable({}, { __mode: "k" })
+live_k1 := { id: 1 }
+live_k2 := { id: 2 }
+// Chain: live_k1 -> { next: live_k2 } -> value2 (no other strong ref to live_k2!)
+{
+    k2_only_in_v1 := { id: 200 }
+    weak_k[live_k1] = { ref: k2_only_in_v1 }
+    weak_k[k2_only_in_v1] = { payload: "chained-alive" }
+
+    // Unreachable cyclic ephemeron: dead_k -> { back: dead_k }
+    dead_k := { id: 999 }
+    weak_k[dead_k] = { back: dead_k }
+}
+collectgarbage()
+assert(weak_k[live_k1] != nil, "live_k1 entry must survive in __mode='k'")
+chained_k2 := weak_k[live_k1].ref
+assert(weak_k[chained_k2] != nil && weak_k[chained_k2].payload == "chained-alive",
+       "ephemeron chain must keep k2 and its value alive")
+count_k := 0
+for k, v in weak_k {
+    count_k += 1
+}
+assert(count_k == 2, "dead cyclic ephemeron must be collected, expected 2 entries got " .. count_k)
+
+// 3c. Weak keys & values ("kv")
+weak_kv := setmetatable({}, { __mode: "kv" })
+kv_k_live := { k: 1 }
+kv_v_live := { v: 1 }
+weak_kv[kv_k_live] = kv_v_live
+{
+    tmp_k := { k: 2 }
+    tmp_v := { v: 2 }
+    weak_kv[tmp_k] = kv_v_live   // dead key, live value -> cleared
+    weak_kv[kv_k_live] = kv_v_live
+    kv_k_live2 := { k: 3 }
+    weak_kv[kv_k_live2] = tmp_v  // both dead -> cleared
+}
+kv_k_only := { k: 4 }
+weak_kv[kv_k_only] = { v: 4 }    // live key, dead value -> cleared
+collectgarbage()
+assert(weak_kv[kv_k_live] == kv_v_live, "both live must survive in __mode='kv'")
+assert(weak_kv[kv_k_only] == nil, "dead value must clear entry in __mode='kv'")
+count_kv := 0
+for k, v in weak_kv {
+    count_kv += 1
+}
+assert(count_kv == 1, "expected 1 entry in weak_kv, got " .. count_kv)
+
+"ok-09"

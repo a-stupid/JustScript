@@ -72,11 +72,11 @@ static void expect_error(const char* label, const char* src, JustInterpretResult
 
 static void run_negative_tests(void) {
     // Lexer / Parser errors
-    expect_error("unterminated string", "x = \"hello", JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("unterminated string", "x := \"hello", JUST_INTERPRET_COMPILE_ERROR);
     expect_error("unterminated block comment", "/* never closed", JUST_INTERPRET_COMPILE_ERROR);
-    expect_error("invalid hex literal", "x = 0x", JUST_INTERPRET_COMPILE_ERROR);
-    expect_error("invalid binary literal", "x = 0b2", JUST_INTERPRET_COMPILE_ERROR);
-    expect_error("missing closing brace", "if (true) { x = 1", JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("invalid hex literal", "x := 0x", JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("invalid binary literal", "x := 0b2", JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("missing closing brace", "if (true) { x := 1", JUST_INTERPRET_COMPILE_ERROR);
     expect_error("invalid assignment target", "(1 + 2) = 3", JUST_INTERPRET_COMPILE_ERROR);
 
     // Compiler / Modifier errors
@@ -85,27 +85,30 @@ static void run_negative_tests(void) {
     expect_error("const upvalue reassign",
                  "function outer() { const a = 1; return function() { a = 2 } }",
                  JUST_INTERPRET_COMPILE_ERROR);
-    expect_error("const local redeclare",
-                 "function f() { local const x = 1; local x = 2 }",
+    expect_error("duplicate := in same scope",
+                 "function f() { x := 1; x := 2 }",
+                 JUST_INTERPRET_COMPILE_ERROR);
+    expect_error("const redeclare in same scope",
+                 "function f() { const x = 1; x := 2 }",
                  JUST_INTERPRET_COMPILE_ERROR);
     expect_error("public inside nested block", "{ public x = 1 }", JUST_INTERPRET_COMPILE_ERROR);
-    expect_error("public local combo", "public local x = 1", JUST_INTERPRET_COMPILE_ERROR);
     expect_error("readonly function", "readonly function f() {}", JUST_INTERPRET_COMPILE_ERROR);
     expect_error("duplicate modifier", "const const x = 1", JUST_INTERPRET_COMPILE_ERROR);
 
     // Runtime errors
-    expect_error("undefined variable", "x = does_not_exist", JUST_INTERPRET_RUNTIME_ERROR);
-    expect_error("call number", "x = 123\nx()", JUST_INTERPRET_RUNTIME_ERROR);
-    expect_error("call table without __call", "t = {}\nt()", JUST_INTERPRET_RUNTIME_ERROR);
-    expect_error("index nil", "x = nil\ny = x.a", JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("assign undeclared variable", "never_declared = 1", JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("undefined variable", "x := does_not_exist", JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("call number", "x := 123\nx()", JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("call table without __call", "t := {}\nt()", JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("index nil", "x := nil\ny := x.a", JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("write readonly table", "readonly t = { a: 1 }\nt.a = 2", JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("rawset readonly table", "readonly t = { a: 1 }\nrawset(t, 'a', 2)", JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("stack overflow recursion", "function f() { return f() }\nf()", JUST_INTERPRET_RUNTIME_ERROR);
-    expect_error("infinite __index cycle", "a = {}\nsetmetatable(a, { __index: a })\nx = a.z", JUST_INTERPRET_RUNTIME_ERROR);
-    expect_error("infinite __newindex cycle", "a = {}\nsetmetatable(a, { __newindex: a })\na.z = 1", JUST_INTERPRET_RUNTIME_ERROR);
-    expect_error("infinite __call cycle", "a = {}\nsetmetatable(a, { __call: a })\na()", JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("infinite __index cycle", "a := {}\nsetmetatable(a, { __index: a })\nx := a.z", JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("infinite __newindex cycle", "a := {}\nsetmetatable(a, { __newindex: a })\na.z = 1", JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("infinite __call cycle", "a := {}\nsetmetatable(a, { __call: a })\na()", JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("assert failure", "assert(false, 'boom')", JUST_INTERPRET_RUNTIME_ERROR);
-    expect_error("len on number", "x = #42", JUST_INTERPRET_RUNTIME_ERROR);
+    expect_error("len on number", "x := #42", JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("positional after named arg",
                  "function f(a, b) { return a }\nf(a = 1, 2)",
                  JUST_INTERPRET_COMPILE_ERROR);
@@ -119,7 +122,7 @@ static void run_negative_tests(void) {
                  "function f(a, a) { return a }",
                  JUST_INTERPRET_COMPILE_ERROR);
     expect_error("modifier on method decl",
-                 "T = {}\nlocal function T:m() {}",
+                 "T := {}\npublic function T:m() {}",
                  JUST_INTERPRET_COMPILE_ERROR);
     expect_error("unknown named arg",
                  "function f(a = 1) { return a }\nf(nope = 2)",
@@ -163,25 +166,25 @@ static void run_negative_tests(void) {
                  "function f(...a = 1) { return a }",
                  JUST_INTERPRET_COMPILE_ERROR);
     expect_error("spread non-table in array",
-                 "x = [...42]",
+                 "x := [...42]",
                  JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("spread non-table in call",
                  "function f(a) { return a }\nf(...42)",
                  JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("assign through optional chaining",
-                 "a = {}\na?.b = 1",
+                 "a := {}\na?.b = 1",
                  JUST_INTERPRET_COMPILE_ERROR);
     expect_error("non-optional step after non-nil optional",
-                 "u = { address: nil }\nx = u?.address.city",
+                 "u := { address: nil }\nx := u?.address.city",
                  JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("tonumber invalid base",
-                 "x = tonumber('10', 1)",
+                 "x := tonumber('10', 1)",
                  JUST_INTERPRET_RUNTIME_ERROR);
     expect_error("unterminated template string",
-                 "x = `hello ${1 + 2",
+                 "x := `hello ${1 + 2",
                  JUST_INTERPRET_COMPILE_ERROR);
 
-    printf("  [ok] 50 negative/error edge cases\n");
+    printf("  [ok] 51 negative/error edge cases\n");
 }
 
 int main(void) {
@@ -194,6 +197,7 @@ int main(void) {
     run_script_expect_ok("tests/scripts/06_methods_and_named_args.jus", "ok-06");
     run_script_expect_ok("tests/scripts/07_modern_syntax.jus", "ok-07");
     run_script_expect_ok("tests/scripts/08_stdlib_and_primitives.jus", "ok-08");
+    run_script_expect_ok("tests/scripts/09_debug_metatables_weak.jus", "ok-09");
     run_negative_tests();
 
     printf("[PASS] All JustScript (.jus) end-to-end & adversarial tests passed!\n");

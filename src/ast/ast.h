@@ -11,9 +11,8 @@ typedef struct JustStmt JustStmt;
 enum : uint8_t {
     JUST_MOD_NONE     = 0,
     JUST_MOD_PUBLIC   = 1u << 0,
-    JUST_MOD_LOCAL    = 1u << 1,
-    JUST_MOD_CONST    = 1u << 2,
-    JUST_MOD_READONLY = 1u << 3,
+    JUST_MOD_CONST    = 1u << 1,
+    JUST_MOD_READONLY = 1u << 2,
 };
 
 typedef struct {
@@ -177,6 +176,7 @@ struct JustStmt {
         } block;
         struct {
             uint8_t modifiers;
+            bool is_decl; // true for `:=` or modifier declarations (`const`/`public`/`readonly`)
             JustIdent* names;
             size_t name_count;
             JustExpr** values;

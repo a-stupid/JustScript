@@ -3,10 +3,44 @@
 #include <stdio.h>
 #include <string.h>
 
+bool just_vm_get_mm(JustVM* vm, JustValue value, JustMMTag tag, JustValue* out_mm) {
+    JustObjTable* mt = nullptr;
+    if (JUST_IS_TABLE(value)) {
+        mt = JUST_AS_TABLE(value)->metatable;
+    } else if (JUST_IS_USERDATA(value)) {
+        mt = JUST_AS_USERDATA(value)->metatable;
+    } else if (JUST_IS_STRING(value)) {
+        mt = vm->string_mt;
+    } else if (JUST_IS_NUMBER(value)) {
+        mt = vm->number_mt;
+    } else {
+        return false;
+    }
+    if (mt == nullptr) {
+        return false;
+    }
+    return just_table_map_get(&mt->entries, JUST_OBJ(vm->mm_keys[tag]), out_mm);
+}
+
+bool just_vm_get_binary_mm(
+    JustVM* vm,
+    JustValue a,
+    JustValue b,
+    JustMMTag tag,
+    JustValue* out_mm
+) {
+    if (just_vm_get_mm(vm, a, tag, out_mm)) {
+        return true;
+    }
+    return just_vm_get_mm(vm, b, tag, out_mm);
+}
+
 bool just_vm_get_metamethod(JustVM* vm, JustValue value, const char* name, JustValue* out_mm) {
     JustObjTable* mt = nullptr;
     if (JUST_IS_TABLE(value)) {
         mt = JUST_AS_TABLE(value)->metatable;
+    } else if (JUST_IS_USERDATA(value)) {
+        mt = JUST_AS_USERDATA(value)->metatable;
     } else if (JUST_IS_STRING(value)) {
         mt = vm->string_mt;
     } else if (JUST_IS_NUMBER(value)) {
@@ -18,7 +52,7 @@ bool just_vm_get_metamethod(JustVM* vm, JustValue value, const char* name, JustV
         return false;
     }
     JustObjString* key = just_string_from_cstr(&vm->heap, name);
-    return just_table_rawget(mt, JUST_OBJ(key), out_mm);
+    return just_table_map_get(&mt->entries, JUST_OBJ(key), out_mm);
 }
 
 bool just_vm_get_binary_metamethod(
@@ -36,7 +70,7 @@ bool just_vm_get_binary_metamethod(
 
 JustObjString* just_vm_typeof(JustVM* vm, JustValue value) {
     JustValue mm = JUST_NIL();
-    if (just_vm_get_metamethod(vm, value, "__type", &mm)) {
+    if (just_vm_get_mm(vm, value, JUST_MM_TYPE, &mm)) {
         if (JUST_IS_STRING(mm)) {
             return JUST_AS_STRING(mm);
         }
@@ -50,7 +84,7 @@ JustObjString* just_vm_typeof(JustVM* vm, JustValue value) {
 
 JustObjString* just_vm_tostring(JustVM* vm, JustValue value) {
     JustValue mm = JUST_NIL();
-    if (just_vm_get_metamethod(vm, value, "__tostring", &mm)) {
+    if (just_vm_get_mm(vm, value, JUST_MM_TOSTRING, &mm)) {
         JustValue res = JUST_NIL();
         if (just_vm_call_sync(vm, mm, 1, &value, &res)) {
             if (JUST_IS_STRING(res)) {
@@ -90,14 +124,14 @@ bool just_vm_table_get(JustVM* vm, JustValue target, JustValue key, JustValue* o
             if (just_table_rawget(tbl, key, out_val)) {
                 return true;
             }
-        } else if (!JUST_IS_STRING(cur) && !JUST_IS_NUMBER(cur)) {
+        } else if (!JUST_IS_STRING(cur) && !JUST_IS_NUMBER(cur) && !JUST_IS_USERDATA(cur)) {
             JustObjString* tname = just_vm_typeof(vm, cur);
             just_vm_runtime_error(vm, "Attempt to index a %s value.", tname->chars);
             return false;
         }
 
         JustValue mm = JUST_NIL();
-        if (!just_vm_get_metamethod(vm, cur, "__index", &mm)) {
+        if (!just_vm_get_mm(vm, cur, JUST_MM_INDEX, &mm)) {
             if (!JUST_IS_TABLE(cur)) {
                 JustObjString* tname = just_vm_typeof(vm, cur);
                 just_vm_runtime_error(vm, "Attempt to index a %s value.", tname->chars);
@@ -123,6 +157,21 @@ bool just_vm_table_get(JustVM* vm, JustValue target, JustValue key, JustValue* o
 bool just_vm_table_set(JustVM* vm, JustValue target, JustValue key, JustValue value) {
     JustValue cur = target;
     for (int depth = 0; depth <= JUST_MAX_METATABLE_DEPTH; depth++) {
+        if (JUST_IS_USERDATA(cur)) {
+            JustValue mm = JUST_NIL();
+            if (!just_vm_get_mm(vm, cur, JUST_MM_NEWINDEX, &mm)) {
+                JustObjString* tname = just_vm_typeof(vm, cur);
+                just_vm_runtime_error(vm, "Attempt to assign property on %s value.", tname->chars);
+                return false;
+            }
+            if (JUST_IS_TABLE(mm)) {
+                cur = mm;
+                continue;
+            }
+            JustValue args[3] = { cur, key, value };
+            return just_vm_call_sync(vm, mm, 3, args, nullptr);
+        }
+
         if (!JUST_IS_TABLE(cur)) {
             JustObjString* tname = just_vm_typeof(vm, cur);
             just_vm_runtime_error(vm, "Attempt to index a %s value.", tname->chars);
@@ -142,7 +191,10 @@ bool just_vm_table_set(JustVM* vm, JustValue target, JustValue key, JustValue va
         }
 
         JustValue mm = JUST_NIL();
-        if (!just_vm_get_metamethod(vm, cur, "__newindex", &mm)) {
+        if (!just_vm_get_mm(vm, cur, JUST_MM_NEWINDEX, &mm)) {
+            if (!JUST_IS_NIL(value) && !just_vm_check_table_cap(vm, tbl)) {
+                return false;
+            }
             (void)just_table_rawset(&vm->heap, tbl, key, value);
             return true;
         }
@@ -168,7 +220,7 @@ bool just_vm_concat_values(JustVM* vm) {
     just_vm_gc_push_root(vm, b);
 
     JustValue mm = JUST_NIL();
-    if (just_vm_get_binary_metamethod(vm, a, b, "__concat", &mm)) {
+    if (just_vm_get_binary_mm(vm, a, b, JUST_MM_CONCAT, &mm)) {
         JustValue args[2] = { a, b };
         JustValue res = JUST_NIL();
         bool ok = just_vm_call_sync(vm, mm, 2, args, &res);
@@ -195,6 +247,11 @@ bool just_vm_concat_values(JustVM* vm) {
     just_vm_gc_push_root(vm, JUST_OBJ(sb));
 
     size_t total = sa->length + sb->length;
+    if (!just_vm_check_string_cap(vm, total)) {
+        just_vm_gc_pop_roots(vm, 4);
+        return false;
+    }
+
     char* combined = JUST_ALLOCATE(&vm->heap, char, total + 1);
     if (sa->length > 0) memcpy(combined, sa->chars, sa->length);
     if (sb->length > 0) memcpy(combined + sa->length, sb->chars, sb->length);
@@ -211,14 +268,14 @@ bool just_vm_try_binary_mm(
     JustVM* vm,
     JustValue a,
     JustValue b,
-    const char* mm_name,
+    JustMMTag tag,
     const char* op_label
 ) {
     just_vm_gc_push_root(vm, a);
     just_vm_gc_push_root(vm, b);
 
     JustValue mm = JUST_NIL();
-    if (just_vm_get_binary_metamethod(vm, a, b, mm_name, &mm)) {
+    if (just_vm_get_binary_mm(vm, a, b, tag, &mm)) {
         JustValue args[2] = { a, b };
         JustValue res = JUST_NIL();
         bool ok = just_vm_call_sync(vm, mm, 2, args, &res);

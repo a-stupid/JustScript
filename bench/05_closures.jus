@@ -1,15 +1,15 @@
 {
     function make_adder(x) {
-        local acc = x
+        acc := x
         return function(d) {
             acc += d
             return acc
         }
     }
 
-    local sum = 0
+    sum := 0
     for i = 1, 200000 {
-        local add = make_adder(i)
+        add := make_adder(i)
         sum += add(1) + add(2)
     }
     print(sum)

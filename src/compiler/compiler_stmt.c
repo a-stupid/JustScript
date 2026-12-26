@@ -4,9 +4,10 @@ static void compile_var_decl(Compiler* c, const JustStmt* stmt) {
     size_t n_names = stmt->as.var_decl.name_count;
     size_t n_vals  = stmt->as.var_decl.value_count;
     uint8_t mods   = stmt->as.var_decl.modifiers;
+    bool is_decl   = stmt->as.var_decl.is_decl;
 
     // Evaluate all RHS expressions onto the stack so `a, b = b, a` and
-    // `q, r = divmod(17, 5)` both work cleanly.
+    // `q, r := divmod(17, 5)` both work cleanly.
     for (size_t i = 0; i < n_vals; i++) {
         const JustExpr* val = stmt->as.var_decl.values[i];
         bool is_last = (i + 1 == n_vals);
@@ -34,25 +35,30 @@ static void compile_var_decl(Compiler* c, const JustStmt* stmt) {
 
     // Single variable declaration can bind directly (especially for new locals).
     if (n_names == 1) {
-        just_comp_emit_store_var(c, &stmt->as.var_decl.names[0], mods, false, stmt->line);
+        just_comp_emit_store_var(c, &stmt->as.var_decl.names[0], mods, is_decl, false, stmt->line);
         return;
     }
 
     // Multi-variable declaration/assignment: values are on stack [v0, v1, ..., v_{k-1}].
-    // If declaring new locals (e.g. `local a, b = 1, 2`), bind slots in forward order!
-    bool is_local_decl = (mods & (JUST_MOD_LOCAL | JUST_MOD_CONST | JUST_MOD_READONLY)) != 0 &&
-                         (!c->is_top_level || c->scope_depth > 0);
+    // If declaring new locals (e.g. `a, b := 1, 2`), bind slots in forward order!
+    bool is_local_decl = is_decl && (!c->is_top_level || c->scope_depth > 0);
     if (is_local_decl) {
         bool is_const = (mods & JUST_MOD_CONST) != 0;
         for (size_t i = 0; i < n_names; i++) {
-            (void)just_comp_add_local(c, stmt->as.var_decl.names[i].name, stmt->as.var_decl.names[i].length, is_const, stmt->line);
+            const JustIdent* id = &stmt->as.var_decl.names[i];
+            bool is_blank = (id->length == 1 && id->name[0] == '_');
+            if (!is_blank && just_comp_resolve_local_current_depth(c, id->name, id->length) != -1) {
+                just_comp_error(c, stmt->line, "Variable already declared in this scope (use '=' to reassign).");
+                return;
+            }
+            (void)just_comp_add_local(c, id->name, id->length, is_const, stmt->line);
         }
         return;
     }
 
     // Otherwise assign in reverse order (top of stack is last name).
     for (size_t i = n_names; i > 0; i--) {
-        just_comp_emit_store_var(c, &stmt->as.var_decl.names[i - 1], mods, false, stmt->line);
+        just_comp_emit_store_var(c, &stmt->as.var_decl.names[i - 1], mods, is_decl, false, stmt->line);
     }
 }
 
@@ -74,7 +80,7 @@ void just_comp_stmt(Compiler* c, const JustStmt* stmt) {
         case STMT_EXPR:
             if (stmt->as.expr->kind == EXPR_ASSIGN && stmt->as.expr->as.assign.op == TOK_EQUAL) {
                 just_comp_expr(c, stmt->as.expr->as.assign.value);
-                just_comp_emit_store_var(c, &stmt->as.expr->as.assign.target, JUST_MOD_NONE, false, stmt->line);
+                just_comp_emit_store_var(c, &stmt->as.expr->as.assign.target, JUST_MOD_NONE, false, false, stmt->line);
             } else {
                 just_comp_expr(c, stmt->as.expr);
                 just_comp_emit_byte(c, OP_POP, stmt->line);
@@ -172,7 +178,7 @@ void just_comp_stmt(Compiler* c, const JustStmt* stmt) {
             // Create table and bind as const variable first (readonly applied after populating).
             just_comp_emit_byte(c, OP_NEW_TABLE, stmt->line);
             uint8_t bind_mods = (uint8_t)((mods & (uint8_t)~JUST_MOD_READONLY) | JUST_MOD_CONST);
-            just_comp_emit_store_var(c, name, bind_mods, false, stmt->line);
+            just_comp_emit_store_var(c, name, bind_mods, true, false, stmt->line);
 
             just_comp_begin_scope(c);
             just_comp_emit_get_var(c, name->name, name->length, stmt->line);
@@ -301,55 +307,24 @@ void just_comp_stmt(Compiler* c, const JustStmt* stmt) {
 
         case STMT_FOR: {
             // Luau-style numeric for: `for var = start, limit [, step] { body }`
+            // Stack slots: base+0 = (for idx), base+1 = (for limit), base+2 = (for step), base+3 = var
             just_comp_begin_scope(c);
 
-            // Hidden control locals evaluated once: (for idx), (for limit), (for step)
             just_comp_expr(c, stmt->as.for_stmt.start);
             int idx_slot = just_comp_add_local(c, "(for idx)", 9, false, stmt->line);
 
             just_comp_expr(c, stmt->as.for_stmt.limit);
-            int limit_slot = just_comp_add_local(c, "(for limit)", 11, true, stmt->line);
+            (void)just_comp_add_local(c, "(for limit)", 11, true, stmt->line);
 
             if (stmt->as.for_stmt.step != nullptr) {
                 just_comp_expr(c, stmt->as.for_stmt.step);
             } else {
                 just_chunk_write_constant(c->module->heap, just_comp_chunk(c), JUST_NUMBER(1.0), stmt->line);
             }
-            int step_slot = just_comp_add_local(c, "(for step)", 10, true, stmt->line);
+            (void)just_comp_add_local(c, "(for step)", 10, true, stmt->line);
 
-            size_t loop_start = just_comp_chunk(c)->count;
-
-            // Condition: step < 0 ? (idx >= limit) : (idx <= limit)
-            just_comp_emit_bytes(c, OP_GET_LOCAL, (uint8_t)step_slot, stmt->line);
-            just_chunk_write_constant(c->module->heap, just_comp_chunk(c), JUST_NUMBER(0.0), stmt->line);
-            just_comp_emit_byte(c, OP_LESS, stmt->line);
-            size_t pos_check = just_comp_emit_jump(c, OP_JUMP_IF_FALSE, stmt->line);
-            just_comp_emit_byte(c, OP_POP, stmt->line);
-            just_comp_emit_bytes(c, OP_GET_LOCAL, (uint8_t)idx_slot, stmt->line);
-            just_comp_emit_bytes(c, OP_GET_LOCAL, (uint8_t)limit_slot, stmt->line);
-            just_comp_emit_byte(c, OP_GREATER_EQUAL, stmt->line);
-            size_t cond_done = just_comp_emit_jump(c, OP_JUMP, stmt->line);
-
-            just_comp_patch_jump(c, pos_check, stmt->line);
-            just_comp_emit_byte(c, OP_POP, stmt->line);
-            just_comp_emit_bytes(c, OP_GET_LOCAL, (uint8_t)idx_slot, stmt->line);
-            just_comp_emit_bytes(c, OP_GET_LOCAL, (uint8_t)limit_slot, stmt->line);
-            just_comp_emit_byte(c, OP_LESS_EQUAL, stmt->line);
-
-            just_comp_patch_jump(c, cond_done, stmt->line);
-            size_t exit_jump = just_comp_emit_jump(c, OP_JUMP_IF_FALSE, stmt->line);
-            just_comp_emit_byte(c, OP_POP, stmt->line);
-
-            LoopContext loop = {
-                .enclosing = c->loop,
-                .scope_depth = c->scope_depth,
-                .has_continue_target = false,
-            };
-            c->loop = &loop;
-
-            // Fresh per-iteration visible loop variable so closures capture each iteration's value!
-            just_comp_begin_scope(c);
-            just_comp_emit_bytes(c, OP_GET_LOCAL, (uint8_t)idx_slot, stmt->line);
+            // Reserve visible loop variable slot at base+3 (initialized by OP_FORPREP/OP_FORLOOP).
+            just_comp_emit_byte(c, OP_NIL, stmt->line);
             (void)just_comp_add_local(
                 c,
                 stmt->as.for_stmt.var.name,
@@ -358,24 +333,41 @@ void just_comp_stmt(Compiler* c, const JustStmt* stmt) {
                 stmt->as.for_stmt.var.line
             );
 
+            // OP_FORPREP: validates numbers, checks initial bound, copies idx -> var, or jumps to exit.
+            just_comp_emit_bytes(c, OP_FORPREP, (uint8_t)idx_slot, stmt->line);
+            just_comp_emit_bytes(c, 0xff, 0xff, stmt->line);
+            size_t exit_jump = just_comp_chunk(c)->count - 2;
+
+            size_t body_start = just_comp_chunk(c)->count;
+
+            LoopContext loop = {
+                .enclosing = c->loop,
+                .scope_depth = c->scope_depth,
+                .has_continue_target = false,
+            };
+            c->loop = &loop;
+
             just_comp_stmt(c, stmt->as.for_stmt.body);
-            just_comp_end_scope(c, stmt->line);
 
             for (size_t i = 0; i < loop.continue_count; i++) {
                 just_comp_patch_jump(c, loop.continue_jumps[i], stmt->line);
             }
 
-            // idx = idx + step
-            just_comp_emit_bytes(c, OP_GET_LOCAL, (uint8_t)idx_slot, stmt->line);
-            just_comp_emit_bytes(c, OP_GET_LOCAL, (uint8_t)step_slot, stmt->line);
-            just_comp_emit_byte(c, OP_ADD, stmt->line);
-            just_comp_emit_bytes(c, OP_SET_LOCAL, (uint8_t)idx_slot, stmt->line);
-            just_comp_emit_byte(c, OP_POP, stmt->line);
-
-            just_comp_emit_loop(c, loop_start, stmt->line);
+            // OP_FORLOOP: closes any captured upvalue on var, increments idx += step, checks bound, loops.
+            just_comp_emit_bytes(c, OP_FORLOOP, (uint8_t)idx_slot, stmt->line);
+            size_t back_offset = just_comp_chunk(c)->count - body_start + 2;
+            if (back_offset > UINT16_MAX) {
+                just_comp_error(c, stmt->line, "Loop body too large.");
+                back_offset = 0;
+            }
+            just_comp_emit_bytes(
+                c,
+                (uint8_t)((back_offset >> 8) & 0xff),
+                (uint8_t)(back_offset & 0xff),
+                stmt->line
+            );
 
             just_comp_patch_jump(c, exit_jump, stmt->line);
-            just_comp_emit_byte(c, OP_POP, stmt->line);
 
             for (size_t i = 0; i < loop.break_count; i++) {
                 just_comp_patch_jump(c, loop.break_jumps[i], stmt->line);

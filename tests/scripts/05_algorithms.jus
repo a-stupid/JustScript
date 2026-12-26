@@ -3,17 +3,17 @@
 // 1. In-place Quicksort on an array table
 function quicksort(arr, lo, hi) {
     if (lo >= hi) { return }
-    local pivot = arr[hi]
-    local i = lo
+    pivot := arr[hi]
+    i := lo
     for j = lo, hi - 1 {
         if (arr[j] < pivot) {
-            local tmp = arr[i]
+            tmp := arr[i]
             arr[i] = arr[j]
             arr[j] = tmp
             i += 1
         }
     }
-    local tmp = arr[i]
+    tmp := arr[i]
     arr[i] = arr[hi]
     arr[hi] = tmp
 
@@ -21,9 +21,9 @@ function quicksort(arr, lo, hi) {
     quicksort(arr, i + 1, hi)
 }
 
-data = [42, 7, 19, 3, 99, 1, 55, 12, 8, 30]
+data := [42, 7, 19, 3, 99, 1, 55, 12, 8, 30]
 quicksort(data, 0, #data - 1)
-expected = [1, 3, 7, 8, 12, 19, 30, 42, 55, 99]
+expected := [1, 3, 7, 8, 12, 19, 30, 42, 55, 99]
 assert(#data == #expected, "sorted length")
 for i, v in ipairs(expected) {
     assert(data[i] == v, "quicksort mismatch at " .. i)
@@ -31,8 +31,8 @@ for i, v in ipairs(expected) {
 
 // 2. Memoized Fibonacci using closure + table cache
 function make_fib() {
-    local cache = { [0]: 0, [1]: 1 }
-    local function fib(n) {
+    cache := { [0]: 0, [1]: 1 }
+    function fib(n) {
         if (cache[n] != nil) {
             return cache[n]
         }
@@ -41,14 +41,14 @@ function make_fib() {
     }
     return fib
 }
-fib = make_fib()
+fib := make_fib()
 assert(fib(0) == 0, "fib(0)")
 assert(fib(1) == 1, "fib(1)")
 assert(fib(10) == 55, "fib(10)")
 assert(fib(30) == 832040, "fib(30)")
 
 // 3. Stack data structure using metatable
-stack_mt = {}
+stack_mt := {}
 stack_mt.__type = "Stack"
 stack_mt.__index = stack_mt
 stack_mt.__len = function(self) { return self.top }
@@ -59,7 +59,7 @@ stack_mt.push = function(self, val) {
 stack_mt.pop = function(self) {
     if (self.top == 0) { return nil }
     self.top -= 1
-    local val = self.items[self.top]
+    val := self.items[self.top]
     self.items[self.top] = nil
     return val
 }
@@ -68,7 +68,7 @@ function Stack() {
     return setmetatable({ items: [], top: 0 }, stack_mt)
 }
 
-st = Stack()
+st := Stack()
 assert(typeof(st) == "Stack", "Stack typeof")
 st.push(st, "first")
 st.push(st, "second")
@@ -81,7 +81,7 @@ assert(st.pop(st) == nil, "pop empty")
 assert(#st == 0, "stack empty")
 
 // 4. 2x2 Matrix multiplication via __mul & __eq
-mat_mt = {}
+mat_mt := {}
 mat_mt.__type = "Mat2"
 function Mat2(a, b, c, d) {
     return setmetatable({ a: a, b: b, c: c, d: d }, mat_mt)
@@ -98,9 +98,9 @@ mat_mt.__eq = function(m1, m2) {
     return m1.a == m2.a && m1.b == m2.b && m1.c == m2.c && m1.d == m2.d
 }
 
-mA = Mat2(1, 2, 3, 4)
-mB = Mat2(5, 6, 7, 8)
-mC = mA * mB
+mA := Mat2(1, 2, 3, 4)
+mB := Mat2(5, 6, 7, 8)
+mC := mA * mB
 assert(mC == Mat2(19, 22, 43, 50), "2x2 matrix multiplication")
 
 return "ok-05"

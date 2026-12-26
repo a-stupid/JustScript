@@ -33,16 +33,16 @@ static void test_modifiers_and_scoping(void) {
 
     const char* src =
         "public const PI = 3.14\n"
-        "secret = 10\n"
+        "secret := 10\n"
         "function update_outer() {\n"
         "    secret = 20\n"
         "}\n"
         "function shadow_local() {\n"
-        "    local secret = 99\n"
+        "    secret := 99\n"
         "    return secret\n"
         "}\n"
         "update_outer()\n"
-        "s = shadow_local()\n"
+        "s := shadow_local()\n"
         "secret + s\n";
 
     assert(JUST_AS_NUMBER(eval_ok(&vm, src)) == 119.0);
@@ -58,11 +58,11 @@ static void test_modifiers_and_scoping(void) {
     just_vm_free(&vm);
     assert(vm.heap.bytes_allocated == 0);
 
-    // Compile-time modifier & const checks.
+    // Compile-time modifier, const, and duplicate := checks.
     expect_compile_error("const x = 1\nx = 2\n");
     expect_compile_error("function f() { const a = 1; a = 2 }\n");
     expect_compile_error("const function f() { return 1 }\nf = 2\n");
-    expect_compile_error("public local x = 1\n");
+    expect_compile_error("function f() { x := 1; x := 2 }\n");
     expect_compile_error("readonly function f() {}\n");
     expect_compile_error("function f() { public x = 1 }\n");
     expect_compile_error("const const x = 1\n");
@@ -73,7 +73,7 @@ static void test_compound_assignment(void) {
     just_vm_init(&vm);
 
     const char* src =
-        "x = 10\n"
+        "x := 10\n"
         "x += 5\n"    // 15
         "x -= 3\n"    // 12
         "x *= 2\n"    // 24
@@ -84,7 +84,7 @@ static void test_compound_assignment(void) {
         "x &= 0x0f\n" // 5
         "x ^= 3\n"    // 6
         "x >>= 1\n"   // 3
-        "s = 'Just'\n"
+        "s := 'Just'\n"
         "s ..= 'Script:' .. x\n"
         "s\n";
 
@@ -117,14 +117,14 @@ static void test_control_flow_and_match(void) {
 
     // Loops: while, do-while, Luau-style numeric for, break, continue.
     const char* loops =
-        "sum = 0\n"
+        "sum := 0\n"
         "for i = 0, 9 {\n"
         "    if (i == 3) { continue }\n"
         "    if (i == 7) { break }\n"
         "    sum += i\n"
         "}\n"
         "// 0+1+2+4+5+6 = 18\n"
-        "k = 0\n"
+        "k := 0\n"
         "do {\n"
         "    k += 1\n"
         "} while (k < 3)\n"
@@ -152,14 +152,14 @@ static void test_functions_closures_multireturn_and_for_in(void) {
     // Closures & Upvalues
     const char* closure_src =
         "function make_counter(start) {\n"
-        "    local n = start\n"
+        "    n := start\n"
         "    return function() {\n"
         "        n += 1\n"
         "        return n\n"
         "    }\n"
         "}\n"
-        "c1 = make_counter(10)\n"
-        "c2 = make_counter(100)\n"
+        "c1 := make_counter(10)\n"
+        "c2 := make_counter(100)\n"
         "c1() + c1() + c2()\n"; // 11 + 12 + 101 = 124
     assert(JUST_AS_NUMBER(eval_ok(&vm, closure_src)) == 124.0);
 
@@ -168,7 +168,7 @@ static void test_functions_closures_multireturn_and_for_in(void) {
         "function divmod(a, b) {\n"
         "    return (a - a % b) / b, a % b\n"
         "}\n"
-        "q, r = divmod(17, 5)\n"
+        "q, r := divmod(17, 5)\n"
         "q, r = r, q\n" // swap: q=2, r=3
         "q * 10 + r\n";
     assert(JUST_AS_NUMBER(eval_ok(&vm, multi_ret)) == 23.0);
@@ -176,14 +176,14 @@ static void test_functions_closures_multireturn_and_for_in(void) {
     // for ... in with a closure iterator!
     const char* for_in =
         "function range_iter(n) {\n"
-        "    local i = 0\n"
+        "    i := 0\n"
         "    return function() {\n"
         "        i += 1\n"
         "        if (i > n) { return nil }\n"
         "        return i, i * i\n"
         "    }\n"
         "}\n"
-        "total = 0\n"
+        "total := 0\n"
         "for i, sq in range_iter(4) {\n"
         "    total += sq\n" // 1 + 4 + 9 + 16 = 30
         "}\n"

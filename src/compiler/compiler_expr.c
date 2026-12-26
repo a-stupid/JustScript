@@ -350,13 +350,13 @@ void just_comp_expr(Compiler* c, const JustExpr* expr) {
             const JustIdent* target = &expr->as.assign.target;
             if (expr->as.assign.op == TOK_EQUAL) {
                 just_comp_expr(c, expr->as.assign.value);
-                just_comp_emit_store_var(c, target, JUST_MOD_NONE, true, expr->line);
+                just_comp_emit_store_var(c, target, JUST_MOD_NONE, false, true, expr->line);
             } else {
                 // Compound assignment: target = target <op> value
                 just_comp_emit_get_var(c, target->name, target->length, expr->line);
                 just_comp_expr(c, expr->as.assign.value);
                 just_comp_emit_byte(c, just_comp_compound_op(expr->as.assign.op), expr->line);
-                just_comp_emit_store_var(c, target, JUST_MOD_NONE, true, expr->line);
+                just_comp_emit_store_var(c, target, JUST_MOD_NONE, false, true, expr->line);
             }
             break;
         }

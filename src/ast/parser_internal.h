@@ -52,7 +52,7 @@ static inline void just_parser_consume(Parser* p, JustTokenType type, const char
 }
 
 static inline bool just_parser_is_modifier_token(JustTokenType type) {
-    return type == TOK_PUBLIC || type == TOK_LOCAL ||
+    return type == TOK_PUBLIC ||
            type == TOK_CONST || type == TOK_READONLY;
 }
 

@@ -1,5 +1,5 @@
 {
-    Vec = {}
+    Vec := {}
     Vec.__index = Vec
     Vec.__add = function(a, b) {
         return setmetatable({ x: a.x + b.x, y: a.y + b.y }, Vec)
@@ -11,9 +11,9 @@
         return self.x * other.x + self.y * other.y
     }
 
-    local v = Vec.new(1, 2)
-    local step = Vec.new(1, 1)
-    local acc = 0
+    v := Vec.new(1, 2)
+    step := Vec.new(1, 1)
+    acc := 0
     for i = 1, 200000 {
         v = v + step
         acc += v:dot(step)

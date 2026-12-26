@@ -105,6 +105,12 @@ static int tbl_keys(JustVM* vm, int argc, JustValue* argv) {
     vm->heap.gc_suppress_depth++;
     JustObjTable* out = just_table_new(&vm->heap);
     double idx = 0.0;
+    for (size_t i = 0; i < src->array_capacity; i++) {
+        if (!JUST_IS_NIL(src->array[i])) {
+            (void)just_table_rawset(&vm->heap, out, JUST_NUMBER(idx), JUST_NUMBER((double)i));
+            idx += 1.0;
+        }
+    }
     for (size_t i = 0; i < src->entries.capacity; i++) {
         JustTableEntry* e = &src->entries.entries[i];
         if (!JUST_IS_NIL(e->key)) {
@@ -126,6 +132,12 @@ static int tbl_values(JustVM* vm, int argc, JustValue* argv) {
     vm->heap.gc_suppress_depth++;
     JustObjTable* out = just_table_new(&vm->heap);
     double idx = 0.0;
+    for (size_t i = 0; i < src->array_capacity; i++) {
+        if (!JUST_IS_NIL(src->array[i])) {
+            (void)just_table_rawset(&vm->heap, out, JUST_NUMBER(idx), src->array[i]);
+            idx += 1.0;
+        }
+    }
     for (size_t i = 0; i < src->entries.capacity; i++) {
         JustTableEntry* e = &src->entries.entries[i];
         if (!JUST_IS_NIL(e->key)) {
@@ -147,6 +159,11 @@ static int tbl_clone(JustVM* vm, int argc, JustValue* argv) {
     vm->heap.gc_suppress_depth++;
     JustObjTable* out = just_table_new(&vm->heap);
     out->metatable = src->metatable;
+    for (size_t i = 0; i < src->array_capacity; i++) {
+        if (!JUST_IS_NIL(src->array[i])) {
+            (void)just_table_rawset(&vm->heap, out, JUST_NUMBER((double)i), src->array[i]);
+        }
+    }
     for (size_t i = 0; i < src->entries.capacity; i++) {
         JustTableEntry* e = &src->entries.entries[i];
         if (!JUST_IS_NIL(e->key)) {
@@ -394,7 +411,7 @@ static int tbl_clear(JustVM* vm, int argc, JustValue* argv) {
         just_vm_runtime_error(vm, "table.clear: cannot modify readonly table.");
         return -1;
     }
-    just_table_map_clear(&tbl->entries);
+    just_table_clear(tbl);
     return 0;
 }
 

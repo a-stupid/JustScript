@@ -48,27 +48,129 @@ JustObjThread* just_vm_thread_alloc(JustHeap* heap) {
     return thread;
 }
 
-void just_vm_runtime_error(JustVM* vm, const char* fmt, ...) {
-    JustObjThread* t = vm->current_thread;
-    int line = 1;
-    if (t != nullptr && t->frame_count > 0) {
-        JustCallFrame* frame = &t->frames[t->frame_count - 1];
-        const JustChunk* chunk = &frame->closure->function->chunk;
-        if (frame->ip > chunk->code) {
-            size_t offset = (size_t)(frame->ip - chunk->code - 1);
-            if (offset < chunk->count) {
-                line = chunk->lines[offset];
+int just_vm_frame_line(const JustCallFrame* frame) {
+    if (frame == nullptr || frame->closure == nullptr || frame->closure->function == nullptr) {
+        return 1;
+    }
+    const JustChunk* chunk = &frame->closure->function->chunk;
+    if (frame->ip > chunk->code) {
+        size_t offset = (size_t)(frame->ip - chunk->code - 1);
+        if (offset < chunk->count) {
+            return chunk->lines[offset];
+        }
+    }
+    return 1;
+}
+
+size_t just_vm_format_traceback_buf(
+    const JustObjThread* thread,
+    const char* message,
+    int start_level,
+    char* out_buf,
+    size_t out_size
+) {
+    if (out_buf == nullptr || out_size == 0) {
+        return 0;
+    }
+    size_t pos = 0;
+    out_buf[0] = '\0';
+
+    if (message != nullptr) {
+        int n = snprintf(out_buf + pos, out_size - pos, "%s\n", message);
+        if (n > 0) {
+            pos += (size_t)n;
+            if (pos >= out_size) {
+                pos = out_size - 1;
+                return pos;
             }
         }
     }
 
-    char body[200];
+    int hdr = snprintf(out_buf + pos, out_size - pos, "stack traceback:");
+    if (hdr > 0) {
+        pos += (size_t)hdr;
+        if (pos >= out_size) {
+            pos = out_size - 1;
+            return pos;
+        }
+    }
+
+    if (thread == nullptr || thread->frame_count == 0) {
+        return pos;
+    }
+
+    int skip = start_level > 1 ? start_level - 1 : 0;
+    if ((size_t)skip >= thread->frame_count) {
+        return pos;
+    }
+
+    size_t top_idx = thread->frame_count - 1 - (size_t)skip;
+    for (size_t i = top_idx + 1; i > 0; i--) {
+        size_t idx = i - 1;
+        const JustCallFrame* frame = &thread->frames[idx];
+        const JustObjFunction* fn = frame->closure != nullptr ? frame->closure->function : nullptr;
+        const char* source = (fn != nullptr && fn->source_name != nullptr)
+            ? fn->source_name->chars
+            : "<script>";
+        int line = just_vm_frame_line(frame);
+
+        int written = 0;
+        if (fn != nullptr && fn->name != nullptr) {
+            written = snprintf(
+                out_buf + pos,
+                out_size - pos,
+                "\n    %s:%d: in function '%s'",
+                source,
+                line,
+                fn->name->chars
+            );
+        } else if (idx == 0) {
+            written = snprintf(
+                out_buf + pos,
+                out_size - pos,
+                "\n    %s:%d: in <script>",
+                source,
+                line
+            );
+        } else {
+            written = snprintf(
+                out_buf + pos,
+                out_size - pos,
+                "\n    %s:%d: in <anonymous>",
+                source,
+                line
+            );
+        }
+
+        if (written > 0) {
+            pos += (size_t)written;
+            if (pos >= out_size) {
+                pos = out_size - 1;
+                break;
+            }
+        }
+    }
+
+    return pos;
+}
+
+void just_vm_runtime_error(JustVM* vm, const char* fmt, ...) {
+    JustObjThread* t = vm->current_thread;
+
+    char body[512];
     va_list args;
     va_start(args, fmt);
     vsnprintf(body, sizeof(body), fmt, args);
     va_end(args);
 
-    snprintf(vm->error_message, sizeof(vm->error_message), "[line %d] Runtime error: %s", line, body);
+    char header[600];
+    snprintf(header, sizeof(header), "Runtime error: %s", body);
+    if (t != nullptr && t->frame_count > 0) {
+        (void)just_vm_format_traceback_buf(t, header, 1, vm->error_message, sizeof(vm->error_message));
+    } else {
+        snprintf(vm->error_message, sizeof(vm->error_message), "%s", header);
+    }
+
     if (t != nullptr && vm->pcall_depth == 0) {
         t->stack_top = t->stack;
         t->frame_count = 0;
@@ -147,10 +249,71 @@ void just_vm_close_upvalues(JustObjThread* t, JustValue* last) {
 }
 
 
+void just_vm_reset_exec_budget(JustVM* vm) {
+    vm->fatal_error = JUST_INTERPRET_OK;
+    vm->heap.oom_triggered = false;
+    vm->instruction_count = 0;
+    atomic_store_explicit(&vm->interrupt_requested, false, memory_order_relaxed);
+    if (vm->timeout_seconds > 0.0) {
+        vm->exec_deadline = just_vm_monotonic_seconds() + vm->timeout_seconds;
+    } else {
+        vm->exec_deadline = 0.0;
+    }
+}
+
+bool just_vm_check_limits(JustVM* vm) {
+    if (vm->fatal_error != JUST_INTERPRET_OK) {
+        return false;
+    }
+    if (vm->heap.oom_triggered) {
+        vm->fatal_error = JUST_INTERPRET_OOM_ERROR;
+        just_vm_runtime_error(vm, "Memory limit exceeded (max %zu bytes).", vm->heap.max_memory_bytes);
+        return false;
+    }
+    if (atomic_load_explicit(&vm->interrupt_requested, memory_order_relaxed)) {
+        vm->fatal_error = JUST_INTERPRET_INTERRUPTED;
+        just_vm_runtime_error(vm, "Execution interrupted by host.");
+        return false;
+    }
+    vm->instruction_count++;
+    if (vm->max_instructions > 0 && vm->instruction_count > vm->max_instructions) {
+        vm->fatal_error = JUST_INTERPRET_TIMEOUT_ERROR;
+        just_vm_runtime_error(vm, "Instruction limit exceeded (max %llu).", (unsigned long long)vm->max_instructions);
+        return false;
+    }
+    if (vm->timeout_seconds > 0.0 && (vm->instruction_count & 4095u) == 0) {
+        if (just_vm_monotonic_seconds() > vm->exec_deadline) {
+            vm->fatal_error = JUST_INTERPRET_TIMEOUT_ERROR;
+            just_vm_runtime_error(vm, "Execution timeout exceeded (%.3gs).", vm->timeout_seconds);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool just_vm_check_table_cap(JustVM* vm, const JustObjTable* tbl) {
+    if (vm->max_table_entries > 0 && just_table_total_live(tbl) >= vm->max_table_entries) {
+        just_vm_runtime_error(vm, "Table entry limit exceeded (max %zu entries).", vm->max_table_entries);
+        return false;
+    }
+    return true;
+}
+
+bool just_vm_check_string_cap(JustVM* vm, size_t length) {
+    if (vm->max_string_length > 0 && length > vm->max_string_length) {
+        just_vm_runtime_error(vm, "String length limit exceeded (max %zu bytes).", vm->max_string_length);
+        return false;
+    }
+    return true;
+}
+
 static bool push_closure_frame(JustVM* vm, JustObjClosure* closure, uint8_t arity, uint8_t expected_results) {
     JustObjThread* t = vm->current_thread;
-    if (t->frame_count >= JUST_FRAMES_MAX) {
-        just_vm_runtime_error(vm, "Stack overflow (max call depth %zu).", JUST_FRAMES_MAX);
+    size_t limit = (vm->max_call_depth > 0 && vm->max_call_depth < JUST_FRAMES_MAX)
+        ? vm->max_call_depth
+        : JUST_FRAMES_MAX;
+    if (t->frame_count >= limit) {
+        just_vm_runtime_error(vm, "Stack overflow (max call depth %zu).", limit);
         return false;
     }
     JustCallFrame* frame = &t->frames[t->frame_count++];
@@ -163,8 +326,11 @@ static bool push_closure_frame(JustVM* vm, JustObjClosure* closure, uint8_t arit
 
 bool just_vm_call_closure(JustVM* vm, JustObjClosure* closure, uint8_t arg_count, uint8_t expected_results) {
     JustObjThread* t = vm->current_thread;
-    if (t->frame_count >= JUST_FRAMES_MAX) {
-        just_vm_runtime_error(vm, "Stack overflow (max call depth %zu).", JUST_FRAMES_MAX);
+    size_t limit = (vm->max_call_depth > 0 && vm->max_call_depth < JUST_FRAMES_MAX)
+        ? vm->max_call_depth
+        : JUST_FRAMES_MAX;
+    if (t->frame_count >= limit) {
+        just_vm_runtime_error(vm, "Stack overflow (max call depth %zu).", limit);
         return false;
     }
 
@@ -233,9 +399,11 @@ bool just_vm_call_value_depth(JustVM* vm, JustValue callee, uint8_t arg_count, u
             }
 
             case JUST_OBJ_NATIVE: {
-                JustNativeFn fn = JUST_AS_NATIVE(callee)->function;
+                JustObjNative* nat = JUST_AS_NATIVE(callee);
                 size_t base_offset = (size_t)((t->stack_top - arg_count - 1) - t->stack);
-                int ret_count = fn(vm, (int)arg_count, t->stack_top - arg_count);
+                int ret_count = nat->host_trampoline != nullptr
+                    ? nat->host_trampoline(vm, nat->host_fn, (int)arg_count, t->stack_top - arg_count)
+                    : nat->function(vm, (int)arg_count, t->stack_top - arg_count);
                 if (vm->yield_requested) {
                     t->yield_expected = expected_results;
                     t->stack_top = t->stack + base_offset;
@@ -259,9 +427,10 @@ bool just_vm_call_value_depth(JustVM* vm, JustValue callee, uint8_t arg_count, u
                 return true;
             }
 
-            case JUST_OBJ_TABLE: {
+            case JUST_OBJ_TABLE:
+            case JUST_OBJ_USERDATA: {
                 JustValue mm = JUST_NIL();
-                if (just_vm_get_metamethod(vm, callee, "__call", &mm)) {
+                if (just_vm_get_mm(vm, callee, JUST_MM_CALL, &mm)) {
                     // Transform [callee, a0..a_{n-1}] -> [mm, callee, a0..a_{n-1}]
                     just_vm_stack_ensure(vm, 1);
                     JustValue* base = t->stack_top - arg_count - 1;
@@ -397,7 +566,7 @@ bool just_vm_call_value_named_depth(
 
             case JUST_OBJ_TABLE: {
                 JustValue mm = JUST_NIL();
-                if (just_vm_get_metamethod(vm, callee, "__call", &mm)) {
+                if (just_vm_get_mm(vm, callee, JUST_MM_CALL, &mm)) {
                     just_vm_gc_push_root(vm, mm);
                     just_vm_stack_ensure(vm, 1);
                     just_vm_gc_pop_roots(vm, 1);
@@ -448,6 +617,18 @@ bool just_vm_call_sync(
     if (t->frame_count == base_frames) {
         // Native call already completed synchronously and pushed 1 result.
         JustValue res = just_vm_stack_pop(t);
+        if (out_result != nullptr) {
+            *out_result = res;
+        }
+        return true;
+    }
+
+    if (base_frames == 0) {
+        JustValue res = JUST_NIL();
+        JustInterpretResult status = just_vm_run_until(vm, 0, &res);
+        if (status != JUST_INTERPRET_OK) {
+            return false;
+        }
         if (out_result != nullptr) {
             *out_result = res;
         }
@@ -520,7 +701,39 @@ void just_vm_init(JustVM* vm) {
     vm->cli_args = just_table_new(&vm->heap);
     just_table_make_readonly(vm->cli_args);
     vm->coro_wrap_mt = nullptr;
-    vm->gc_key_str = just_string_from_cstr(&vm->heap, "__gc");
+    static const char* const mm_names[JUST_MM_COUNT] = {
+        [JUST_MM_INDEX]     = "__index",
+        [JUST_MM_NEWINDEX]  = "__newindex",
+        [JUST_MM_ADD]       = "__add",
+        [JUST_MM_SUB]       = "__sub",
+        [JUST_MM_MUL]       = "__mul",
+        [JUST_MM_DIV]       = "__div",
+        [JUST_MM_MOD]       = "__mod",
+        [JUST_MM_UNM]       = "__unm",
+        [JUST_MM_LEN]       = "__len",
+        [JUST_MM_CONCAT]    = "__concat",
+        [JUST_MM_BAND]      = "__band",
+        [JUST_MM_BOR]       = "__bor",
+        [JUST_MM_BXOR]      = "__bxor",
+        [JUST_MM_BNOT]      = "__bnot",
+        [JUST_MM_SHL]       = "__shl",
+        [JUST_MM_SHR]       = "__shr",
+        [JUST_MM_EQ]        = "__eq",
+        [JUST_MM_LT]        = "__lt",
+        [JUST_MM_LE]        = "__le",
+        [JUST_MM_CALL]      = "__call",
+        [JUST_MM_TOSTRING]  = "__tostring",
+        [JUST_MM_TYPE]      = "__type",
+        [JUST_MM_ITER]      = "__iter",
+        [JUST_MM_METATABLE] = "__metatable",
+        [JUST_MM_GC]        = "__gc",
+        [JUST_MM_MODE]      = "__mode",
+    };
+    for (int i = 0; i < JUST_MM_COUNT; i++) {
+        vm->mm_keys[i] = just_string_from_cstr(&vm->heap, mm_names[i]);
+    }
+    vm->gc_key_str = vm->mm_keys[JUST_MM_GC];
+    vm->mode_key_str = vm->mm_keys[JUST_MM_MODE];
     uint64_t seed = 0x243f6a8885a308d3ULL;
     for (int i = 0; i < 4; i++) {
         vm->rng_state[i] = splitmix64_next(&seed);
@@ -528,6 +741,7 @@ void just_vm_init(JustVM* vm) {
     vm->temp_root_count = 0;
     vm->pcall_depth = 0;
     vm->yield_requested = false;
+    vm->fatal_error = JUST_INTERPRET_OK;
     vm->error_value = JUST_NIL();
     vm->error_message[0] = '\0';
     vm->ready_queue = nullptr;
@@ -536,6 +750,29 @@ void just_vm_init(JustVM* vm) {
     vm->timer_queue = nullptr;
     vm->timer_count = 0;
     vm->timer_capacity = 0;
+    vm->userdata_types = nullptr;
+    vm->userdata_type_count = 0;
+    vm->userdata_type_capacity = 0;
+    vm->refs = nullptr;
+    vm->ref_capacity = 0;
+    vm->allow_io = true;
+    vm->allow_os_env = true;
+    vm->allow_require_fs = true;
+    vm->readonly_builtins = false;
+    vm->enforce_path_jail = false;
+    vm->on_print = nullptr;
+    vm->on_require = nullptr;
+    vm->host_userdata = nullptr;
+    vm->max_instructions = 0;
+    vm->instruction_count = 0;
+    vm->timeout_seconds = 0.0;
+    vm->exec_deadline = 0.0;
+    atomic_init(&vm->interrupt_requested, false);
+    vm->max_string_length = 0;
+    vm->max_table_entries = 0;
+    vm->max_call_depth = JUST_FRAMES_MAX;
+    vm->max_tasks = 0;
+    vm->max_wait_seconds = 0.0;
 
     just_vm_register_builtins(vm);
 
@@ -555,6 +792,15 @@ void just_vm_free(JustVM* vm) {
     vm->timer_count = 0;
     vm->timer_capacity = 0;
 
+    free(vm->userdata_types);
+    vm->userdata_types = nullptr;
+    vm->userdata_type_count = 0;
+    vm->userdata_type_capacity = 0;
+
+    free(vm->refs);
+    vm->refs = nullptr;
+    vm->ref_capacity = 0;
+
     just_heap_free(&vm->heap);
     vm->main_thread = nullptr;
     vm->current_thread = nullptr;
@@ -572,9 +818,11 @@ void just_vm_free(JustVM* vm) {
     vm->cli_args = nullptr;
     vm->coro_wrap_mt = nullptr;
     vm->gc_key_str = nullptr;
+    vm->mode_key_str = nullptr;
     vm->temp_root_count = 0;
     vm->pcall_depth = 0;
     vm->yield_requested = false;
+    vm->fatal_error = JUST_INTERPRET_OK;
     vm->error_value = JUST_NIL();
 }
 
@@ -585,6 +833,7 @@ JustInterpretResult just_vm_execute_function(
     const char* module_dir,
     JustValue* out_result
 ) {
+    just_vm_reset_exec_budget(vm);
     vm->heap.gc_suppress_depth++;
     JustObjClosure* script_closure = just_closure_new(&vm->heap, script_fn);
     script_closure->module_env = vm->module_env;
@@ -604,12 +853,15 @@ JustInterpretResult just_vm_execute_function(
     bool ok = just_vm_call_closure(vm, script_closure, 0, 1);
     vm->heap.gc_suppress_depth--;
     if (!ok) {
-        return JUST_INTERPRET_RUNTIME_ERROR;
+        return vm->fatal_error != JUST_INTERPRET_OK ? vm->fatal_error : JUST_INTERPRET_RUNTIME_ERROR;
     }
 
     JustInterpretResult res = just_vm_run_until(vm, 0, out_result);
     if (res == JUST_INTERPRET_OK && (vm->ready_count > 0 || vm->timer_count > 0)) {
         just_vm_run_scheduler(vm);
+        if (vm->fatal_error != JUST_INTERPRET_OK) {
+            return vm->fatal_error;
+        }
     }
     return res;
 }
@@ -647,6 +899,7 @@ JustInterpretResult just_vm_interpret(
 bool just_vm_run_module_source(
     JustVM* vm,
     const char* source,
+    const char* source_name,
     const char* module_dir,
     JustValue* out_export
 ) {
@@ -662,7 +915,7 @@ bool just_vm_run_module_source(
     }
 
     JustObjFunction* mod_fn = nullptr;
-    JustCompileResult comp_res = just_compile_program(&vm->heap, &program, &mod_fn);
+    JustCompileResult comp_res = just_compile_program_named(&vm->heap, &program, source_name, &mod_fn);
     just_arena_free(&arena);
 
     if (comp_res.had_error) {
@@ -751,7 +1004,7 @@ JustInterpretResult just_vm_interpret_file(
     }
 
     JustObjFunction* script_fn = nullptr;
-    JustCompileResult comp_res = just_compile_program(&vm->heap, &program, &script_fn);
+    JustCompileResult comp_res = just_compile_program_named(&vm->heap, &program, file_path, &script_fn);
     just_arena_free(&arena);
     free(buf);
 

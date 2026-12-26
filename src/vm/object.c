@@ -50,8 +50,57 @@ JustObjString* just_string_from_cstr(JustHeap* heap, const char* cstr) {
     return just_string_copy(heap, cstr, strlen(cstr));
 }
 
+static inline bool value_to_array_index(JustValue key, size_t* out_idx) {
+    if (!JUST_IS_NUMBER(key)) {
+        return false;
+    }
+    double d = JUST_AS_NUMBER(key);
+    if (d >= 0.0 && d < (double)(1u << 26)) {
+        size_t idx = (size_t)d;
+        if ((double)idx == d) {
+            *out_idx = idx;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void grow_table_array(JustHeap* heap, JustObjTable* table, size_t new_cap) {
+    size_t old_cap = table->array_capacity;
+    JustValue* new_arr = JUST_GROW_ARRAY(heap, JustValue, table->array, old_cap, new_cap);
+    if (new_arr == nullptr) {
+        return; // OOM
+    }
+    for (size_t i = old_cap; i < new_cap; i++) {
+        new_arr[i] = JUST_NIL();
+    }
+    table->array = new_arr;
+    table->array_capacity = new_cap;
+
+    // Migrate any integer keys in [old_cap, new_cap) from hash part into array[].
+    if (table->entries.live_count > 0) {
+        for (size_t i = 0; i < table->entries.capacity; i++) {
+            JustTableEntry* e = &table->entries.entries[i];
+            size_t kidx = 0;
+            if (!JUST_IS_NIL(e->key) && value_to_array_index(e->key, &kidx) &&
+                kidx >= old_cap && kidx < new_cap) {
+                if (!JUST_IS_NIL(e->value)) {
+                    table->array[kidx] = e->value;
+                    table->array_live++;
+                }
+                e->key = JUST_NIL();
+                e->value = JUST_BOOL(true); // tombstone
+                table->entries.live_count--;
+            }
+        }
+    }
+}
+
 JustObjTable* just_table_new(JustHeap* heap) {
     JustObjTable* table = (JustObjTable*)allocate_object(heap, sizeof(JustObjTable), JUST_OBJ_TABLE);
+    table->array = nullptr;
+    table->array_capacity = 0;
+    table->array_live = 0;
     just_table_map_init(&table->entries);
     table->metatable = nullptr;
     table->is_readonly = false;
@@ -60,12 +109,58 @@ JustObjTable* just_table_new(JustHeap* heap) {
 }
 
 bool just_table_rawget(const JustObjTable* table, JustValue key, JustValue* out_value) {
+    size_t idx = 0;
+    if (value_to_array_index(key, &idx)) {
+        if (idx < table->array_capacity) {
+            JustValue v = table->array[idx];
+            if (!JUST_IS_NIL(v)) {
+                if (out_value != nullptr) {
+                    *out_value = v;
+                }
+                return true;
+            }
+            return false;
+        }
+    }
     return just_table_map_get(&table->entries, key, out_value);
 }
 
 bool just_table_rawset(JustHeap* heap, JustObjTable* table, JustValue key, JustValue value) {
     if (table->is_readonly) {
         return false;
+    }
+    size_t idx = 0;
+    if (value_to_array_index(key, &idx)) {
+        if (idx < table->array_capacity) {
+            bool was_nil = JUST_IS_NIL(table->array[idx]);
+            bool is_nil = JUST_IS_NIL(value);
+            table->array[idx] = value;
+            if (was_nil && !is_nil) {
+                table->array_live++;
+            } else if (!was_nil && is_nil) {
+                table->array_live--;
+            }
+            return true;
+        }
+        if (!JUST_IS_NIL(value) &&
+            (idx == table->array_capacity ||
+             (table->array_capacity == 0 && idx < 16) ||
+             (table->array_capacity > 0 && idx < table->array_capacity * 2))) {
+            size_t new_cap = table->array_capacity < 8 ? 8 : table->array_capacity * 2;
+            while (new_cap <= idx) {
+                new_cap *= 2;
+            }
+            grow_table_array(heap, table, new_cap);
+            if (idx < table->array_capacity) {
+                bool was_nil = JUST_IS_NIL(table->array[idx]);
+                table->array[idx] = value;
+                if (was_nil) {
+                    table->array_live++;
+                }
+                return true;
+            }
+            return false;
+        }
     }
     just_table_map_set(heap, &table->entries, key, value);
     return true;
@@ -83,6 +178,32 @@ void just_table_make_readonly(JustObjTable* table) {
     table->is_readonly = true;
 }
 
+void just_table_clear(JustObjTable* table) {
+    for (size_t i = 0; i < table->array_capacity; i++) {
+        table->array[i] = JUST_NIL();
+    }
+    table->array_live = 0;
+    just_table_map_clear(&table->entries);
+}
+
+size_t just_table_array_len(const JustObjTable* table) {
+    size_t n = 0;
+    while (n < table->array_capacity && !JUST_IS_NIL(table->array[n])) {
+        n++;
+    }
+    if (n == table->array_capacity && table->entries.live_count > 0) {
+        JustValue dummy = JUST_NIL();
+        while (just_table_map_get(&table->entries, JUST_NUMBER((double)n), &dummy)) {
+            n++;
+        }
+    }
+    return n;
+}
+
+size_t just_table_total_live(const JustObjTable* table) {
+    return table->array_live + table->entries.live_count;
+}
+
 JustObjFunction* just_function_new(JustHeap* heap) {
     JustObjFunction* fn = (JustObjFunction*)allocate_object(heap, sizeof(JustObjFunction), JUST_OBJ_FUNCTION);
     fn->arity = 0;
@@ -90,6 +211,7 @@ JustObjFunction* just_function_new(JustHeap* heap) {
     fn->has_defaults = false;
     fn->upvalue_count = 0;
     fn->name = nullptr;
+    fn->source_name = nullptr;
     fn->param_names = nullptr;
     just_chunk_init(&fn->chunk);
     return fn;
@@ -125,7 +247,38 @@ JustObjNative* just_native_new(JustHeap* heap, JustNativeFn function, JustObjStr
     JustObjNative* native = (JustObjNative*)allocate_object(heap, sizeof(JustObjNative), JUST_OBJ_NATIVE);
     native->function = function;
     native->name = name;
+    native->host_trampoline = nullptr;
+    native->host_fn = nullptr;
     return native;
+}
+
+JustObjNative* just_host_native_new(
+    JustHeap* heap,
+    JustHostTrampolineFn trampoline,
+    void* host_fn,
+    JustObjString* name
+) {
+    JustObjNative* native = (JustObjNative*)allocate_object(heap, sizeof(JustObjNative), JUST_OBJ_NATIVE);
+    native->function = nullptr;
+    native->name = name;
+    native->host_trampoline = trampoline;
+    native->host_fn = host_fn;
+    return native;
+}
+
+JustObjUserdata* just_userdata_new(
+    JustHeap* heap,
+    uint32_t type_id,
+    void* ptr,
+    JustUserdataDestructor destructor,
+    JustObjTable* metatable
+) {
+    JustObjUserdata* ud = (JustObjUserdata*)allocate_object(heap, sizeof(JustObjUserdata), JUST_OBJ_USERDATA);
+    ud->type_id = type_id;
+    ud->ptr = ptr;
+    ud->destructor = destructor;
+    ud->metatable = metatable;
+    return ud;
 }
 
 JustObjOverload* just_overload_new(JustHeap* heap, JustObjString* name) {
@@ -220,44 +373,50 @@ JustObjClosure* just_overload_resolve(const JustObjOverload* ov, uint8_t arg_cou
 }
 
 const char* just_value_type_name(JustValue value) {
-    switch (value.type) {
-        case JUST_VAL_NIL:
-            return "nil";
-        case JUST_VAL_BOOL:
-            return "boolean";
-        case JUST_VAL_NUMBER:
-            return "number";
-        case JUST_VAL_OBJ:
-            switch (JUST_OBJ_TYPE(value)) {
-                case JUST_OBJ_STRING:
-                    return "string";
-                case JUST_OBJ_TABLE:
-                    return "table";
-                case JUST_OBJ_FUNCTION:
-                case JUST_OBJ_CLOSURE:
-                case JUST_OBJ_NATIVE:
-                case JUST_OBJ_OVERLOAD:
-                    return "function";
-                case JUST_OBJ_THREAD:
-                    return "thread";
-                case JUST_OBJ_UPVALUE:
-                    return "upvalue";
-            }
-            break;
+    if (JUST_IS_NIL(value)) {
+        return "nil";
+    }
+    if (JUST_IS_BOOL(value)) {
+        return "boolean";
+    }
+    if (JUST_IS_NUMBER(value)) {
+        return "number";
+    }
+    if (JUST_IS_OBJ(value)) {
+        switch (JUST_OBJ_TYPE(value)) {
+            case JUST_OBJ_STRING:
+                return "string";
+            case JUST_OBJ_TABLE:
+                return "table";
+            case JUST_OBJ_FUNCTION:
+            case JUST_OBJ_CLOSURE:
+            case JUST_OBJ_NATIVE:
+            case JUST_OBJ_OVERLOAD:
+                return "function";
+            case JUST_OBJ_THREAD:
+                return "thread";
+            case JUST_OBJ_USERDATA:
+                return "userdata";
+            case JUST_OBJ_UPVALUE:
+                return "upvalue";
+        }
     }
     return "unknown";
 }
 
 const char* just_value_typeof_name(JustHeap* heap, JustValue value) {
+    JustObjTable* mt = nullptr;
     if (JUST_IS_TABLE(value)) {
-        JustObjTable* table = JUST_AS_TABLE(value);
-        if (table->metatable != nullptr) {
-            JustObjString* type_key = just_string_from_cstr(heap, "__type");
-            JustValue custom_type = JUST_NIL();
-            if (just_table_rawget(table->metatable, JUST_OBJ(type_key), &custom_type) &&
-                JUST_IS_STRING(custom_type)) {
-                return JUST_AS_CSTRING(custom_type);
-            }
+        mt = JUST_AS_TABLE(value)->metatable;
+    } else if (JUST_IS_USERDATA(value)) {
+        mt = JUST_AS_USERDATA(value)->metatable;
+    }
+    if (mt != nullptr) {
+        JustObjString* type_key = just_string_from_cstr(heap, "__type");
+        JustValue custom_type = JUST_NIL();
+        if (just_table_rawget(mt, JUST_OBJ(type_key), &custom_type) &&
+            JUST_IS_STRING(custom_type)) {
+            return JUST_AS_CSTRING(custom_type);
         }
     }
     return just_value_type_name(value);
@@ -302,6 +461,9 @@ void just_obj_print(JustValue value) {
         case JUST_OBJ_THREAD:
             printf("<thread %p>", (void*)JUST_AS_OBJ(value));
             break;
+        case JUST_OBJ_USERDATA:
+            printf("<userdata %p>", JUST_AS_USERDATA(value)->ptr);
+            break;
         case JUST_OBJ_UPVALUE:
             printf("<upvalue %p>", (void*)JUST_AS_OBJ(value));
             break;
@@ -318,6 +480,7 @@ void just_obj_free(JustHeap* heap, JustObj* obj) {
         }
         case JUST_OBJ_TABLE: {
             JustObjTable* table = (JustObjTable*)obj;
+            JUST_FREE_ARRAY(heap, JustValue, table->array, table->array_capacity);
             just_table_map_free(heap, &table->entries);
             JUST_FREE(heap, JustObjTable, table);
             break;
@@ -357,6 +520,15 @@ void just_obj_free(JustHeap* heap, JustObj* obj) {
             JustObjThread* thread = (JustObjThread*)obj;
             JUST_FREE_ARRAY(heap, JustValue, thread->stack, thread->stack_capacity);
             JUST_FREE(heap, JustObjThread, thread);
+            break;
+        }
+        case JUST_OBJ_USERDATA: {
+            JustObjUserdata* ud = (JustObjUserdata*)obj;
+            if (ud->destructor != nullptr && ud->ptr != nullptr) {
+                ud->destructor(ud->ptr);
+                ud->ptr = nullptr;
+            }
+            JUST_FREE(heap, JustObjUserdata, ud);
             break;
         }
     }

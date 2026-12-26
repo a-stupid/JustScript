@@ -7,6 +7,8 @@
 #include "object.h"
 #include "value.h"
 
+#include <stdatomic.h>
+
 enum : size_t {
     JUST_FRAMES_MAX = 256,
 };
@@ -15,6 +17,9 @@ typedef enum : uint8_t {
     JUST_INTERPRET_OK = 0,
     JUST_INTERPRET_COMPILE_ERROR,
     JUST_INTERPRET_RUNTIME_ERROR,
+    JUST_INTERPRET_OOM_ERROR,
+    JUST_INTERPRET_TIMEOUT_ERROR,
+    JUST_INTERPRET_INTERRUPTED,
 } JustInterpretResult;
 
 typedef struct {
@@ -66,6 +71,47 @@ typedef struct {
     JustValue args[JUST_YIELD_VALUES_MAX];
 } JustTimerTask;
 
+typedef struct {
+    JustObjString* name;
+    JustObjTable* metatable;
+    JustUserdataDestructor destructor;
+} JustRegisteredType;
+
+typedef struct {
+    JustValue value;
+    bool in_use;
+} JustRefSlot;
+
+typedef enum : uint8_t {
+    JUST_MM_INDEX = 0,
+    JUST_MM_NEWINDEX,
+    JUST_MM_ADD,
+    JUST_MM_SUB,
+    JUST_MM_MUL,
+    JUST_MM_DIV,
+    JUST_MM_MOD,
+    JUST_MM_UNM,
+    JUST_MM_LEN,
+    JUST_MM_CONCAT,
+    JUST_MM_BAND,
+    JUST_MM_BOR,
+    JUST_MM_BXOR,
+    JUST_MM_BNOT,
+    JUST_MM_SHL,
+    JUST_MM_SHR,
+    JUST_MM_EQ,
+    JUST_MM_LT,
+    JUST_MM_LE,
+    JUST_MM_CALL,
+    JUST_MM_TOSTRING,
+    JUST_MM_TYPE,
+    JUST_MM_ITER,
+    JUST_MM_METATABLE,
+    JUST_MM_GC,
+    JUST_MM_MODE,
+    JUST_MM_COUNT,
+} JustMMTag;
+
 enum : size_t {
     JUST_TEMP_ROOTS_MAX = 64,
 };
@@ -88,13 +134,16 @@ struct JustVM {
     JustObjTable* cli_args;
     JustObjTable* coro_wrap_mt;
     JustObjString* gc_key_str;
+    JustObjString* mode_key_str;
+    JustObjString* mm_keys[JUST_MM_COUNT];
     uint64_t rng_state[4];
     JustValue temp_roots[JUST_TEMP_ROOTS_MAX];
     size_t temp_root_count;
     int pcall_depth;
     bool yield_requested;
+    JustInterpretResult fatal_error;
     JustValue error_value;
-    char error_message[256];
+    char error_message[2048];
     // Cooperative task scheduler (std/task)
     JustReadyTask* ready_queue;
     size_t ready_count;
@@ -102,10 +151,40 @@ struct JustVM {
     JustTimerTask* timer_queue;
     size_t timer_count;
     size_t timer_capacity;
+    // Embedding API: registered userdata types & GC-pinned handles
+    JustRegisteredType* userdata_types;
+    size_t userdata_type_count;
+    size_t userdata_type_capacity;
+    JustRefSlot* refs;
+    size_t ref_capacity;
+    // Sandbox capabilities & host callbacks
+    bool allow_io;
+    bool allow_os_env;
+    bool allow_require_fs;
+    bool readonly_builtins;
+    bool enforce_path_jail;
+    void (*on_print)(void* userdata, const char* text, size_t len);
+    bool (*on_require)(void* userdata, const char* specifier, char** out_source);
+    void* host_userdata;
+    // Execution safety limits (0 = unlimited)
+    uint64_t max_instructions;
+    uint64_t instruction_count;
+    double timeout_seconds;
+    double exec_deadline;
+    _Atomic bool interrupt_requested;
+    size_t max_string_length;
+    size_t max_table_entries;
+    size_t max_call_depth;
+    size_t max_tasks;
+    double max_wait_seconds;
 };
 
 void just_vm_init(JustVM* vm);
 void just_vm_free(JustVM* vm);
+void just_vm_reset_exec_budget(JustVM* vm);
+[[nodiscard]] bool just_vm_check_limits(JustVM* vm);
+[[nodiscard]] bool just_vm_check_table_cap(JustVM* vm, const JustObjTable* tbl);
+[[nodiscard]] bool just_vm_check_string_cap(JustVM* vm, size_t length);
 
 void just_vm_set_project_root(JustVM* vm, const char* root_dir);
 void just_vm_set_args(JustVM* vm, int argc, char** argv);
@@ -115,6 +194,14 @@ void just_vm_gc_pop_roots(JustVM* vm, size_t count);
 
 void just_vm_push(JustVM* vm, JustValue value);
 void just_vm_runtime_error(JustVM* vm, const char* fmt, ...);
+[[nodiscard]] int just_vm_frame_line(const JustCallFrame* frame);
+size_t just_vm_format_traceback_buf(
+    const JustObjThread* thread,
+    const char* message,
+    int start_level,
+    char* out_buf,
+    size_t out_size
+);
 void just_vm_define_native(JustVM* vm, const char* name, JustNativeFn function);
 
 // Coroutine & task scheduler API
@@ -167,6 +254,7 @@ void just_vm_run_scheduler(JustVM* vm);
 [[nodiscard]] bool just_vm_run_module_source(
     JustVM* vm,
     const char* source,
+    const char* source_name,
     const char* module_dir,
     JustValue* out_export
 );

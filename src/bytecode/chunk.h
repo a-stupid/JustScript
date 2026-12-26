@@ -23,6 +23,7 @@ typedef enum : uint8_t {
     OP_GET_MODULE,
     OP_GET_MODULE_OPT,
     OP_SET_MODULE,
+    OP_ASSIGN_MODULE,
     OP_EXPORT_PUBLIC,
     OP_MAKE_READONLY,
     OP_MAKE_ENUM,
@@ -68,6 +69,8 @@ typedef enum : uint8_t {
     OP_JUMP_IF_FALSE,
     OP_JUMP_IF_TRUE,
     OP_LOOP,
+    OP_FORPREP,           // operands: base_slot (u8), exit_jump (u16)
+    OP_FORLOOP,           // operands: base_slot (u8), back_offset (u16)
 
     // Functions & Closures
     OP_CLOSURE,

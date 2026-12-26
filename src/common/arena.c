@@ -11,8 +11,7 @@ static size_t align_up(size_t value, size_t alignment) {
 static JustArenaBlock* arena_new_block(size_t capacity) {
     JustArenaBlock* block = (JustArenaBlock*)malloc(sizeof(JustArenaBlock) + capacity);
     if (block == nullptr) {
-        fprintf(stderr, "JustScript fatal: arena out of memory (requested %zu bytes)\n", capacity);
-        exit(EXIT_FAILURE);
+        return nullptr;
     }
     block->next = nullptr;
     block->capacity = capacity;
@@ -43,6 +42,9 @@ void* just_arena_alloc(JustArena* arena, size_t size) {
             cap = aligned;
         }
         JustArenaBlock* block = arena_new_block(cap);
+        if (block == nullptr) {
+            return nullptr;
+        }
         block->next = arena->head;
         arena->head = block;
     }

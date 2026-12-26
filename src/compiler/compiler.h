@@ -11,6 +11,13 @@ typedef struct {
     char error_message[256];
 } JustCompileResult;
 
+[[nodiscard]] JustCompileResult just_compile_program_named(
+    JustHeap* heap,
+    const JustProgram* program,
+    const char* source_name,
+    JustObjFunction** out_function
+);
+
 [[nodiscard]] JustCompileResult just_compile_program(
     JustHeap* heap,
     const JustProgram* program,

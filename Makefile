@@ -4,6 +4,7 @@ endif
 STD     ?= -std=c23
 WARN    := -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion
 INC     := \
+	-Iinclude \
 	-Isrc \
 	-Isrc/common \
 	-Isrc/ast \
@@ -12,12 +13,14 @@ INC     := \
 	-Isrc/vm \
 	-Isrc/require \
 	-Isrc/stdlib \
+	-Isrc/tooling \
 	-Isrc/cli
 CFLAGS  := $(STD) $(WARN) $(INC)
 LDFLAGS := -lm
 
-BUILD_DIR := build
-JUST_BIN  := $(BUILD_DIR)/just
+BUILD_DIR   := build
+JUST_BIN    := $(BUILD_DIR)/just
+JUST_LS_BIN := $(BUILD_DIR)/just-ls
 
 COMMON_SRCS := \
 	src/common/memory.c \
@@ -62,7 +65,17 @@ STDLIB_SRCS := \
 	src/stdlib/std_os.c \
 	src/stdlib/std_json.c \
 	src/stdlib/std_coroutine.c \
-	src/stdlib/std_task.c
+	src/stdlib/std_task.c \
+	src/stdlib/std_debug.c
+
+API_SRCS := \
+	src/api/justscript.c
+
+TOOLING_SRCS := \
+	src/tooling/analyzer.c
+
+LSP_SRCS := \
+	src/tooling/lsp_main.c
 
 CLI_SRCS := \
 	src/cli/runner.c \
@@ -76,9 +89,12 @@ LIB_SRCS := \
 	$(COMPILER_SRCS) \
 	$(VM_SRCS) \
 	$(REQUIRE_SRCS) \
-	$(STDLIB_SRCS)
+	$(STDLIB_SRCS) \
+	$(API_SRCS) \
+	$(TOOLING_SRCS)
 LIB_OBJS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(LIB_SRCS))
 CLI_OBJS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(CLI_SRCS))
+LSP_OBJS := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(LSP_SRCS))
 
 TEST_BINS := \
 	$(BUILD_DIR)/test_core \
@@ -89,17 +105,19 @@ TEST_BINS := \
 	$(BUILD_DIR)/test_gc \
 	$(BUILD_DIR)/test_modules \
 	$(BUILD_DIR)/test_concurrency \
-	$(BUILD_DIR)/test_cli
+	$(BUILD_DIR)/test_cli \
+	$(BUILD_DIR)/test_embed \
+	$(BUILD_DIR)/test_tooling
 
 .PHONY: all debug release test test-stress-gc test-asan bench clean
 
 all: debug
 
 debug: CFLAGS += -g -O0
-debug: $(JUST_BIN)
+debug: $(JUST_BIN) $(JUST_LS_BIN)
 
 release: CFLAGS += -O2 -DNDEBUG
-release: $(JUST_BIN)
+release: $(JUST_BIN) $(JUST_LS_BIN)
 
 bench: release
 	python3 bench/run_bench.py
@@ -114,17 +132,20 @@ $(BUILD_DIR)/obj/%.o: src/%.c
 $(JUST_BIN): $(LIB_OBJS) $(CLI_OBJS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(LIB_OBJS) $(CLI_OBJS) -o $@ $(LDFLAGS)
 
+$(JUST_LS_BIN): $(LIB_OBJS) $(LSP_OBJS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(LIB_OBJS) $(LSP_OBJS) -o $@ $(LDFLAGS)
+
 test: CFLAGS += -g -O0
-test: $(JUST_BIN) $(TEST_BINS)
+test: $(JUST_BIN) $(JUST_LS_BIN) $(TEST_BINS)
 	@for t in $(TEST_BINS); do ./$$t || exit 1; done
 
 test-stress-gc: CFLAGS += -g -O1 -DJUST_DEBUG_STRESS_GC
-test-stress-gc: clean $(JUST_BIN) $(TEST_BINS)
+test-stress-gc: clean $(JUST_BIN) $(JUST_LS_BIN) $(TEST_BINS)
 	@for t in $(TEST_BINS); do ./$$t || exit 1; done
 
 test-asan: CFLAGS += -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 test-asan: LDFLAGS += -fsanitize=address,undefined
-test-asan: clean $(JUST_BIN) $(TEST_BINS)
+test-asan: clean $(JUST_BIN) $(JUST_LS_BIN) $(TEST_BINS)
 	@for t in $(TEST_BINS); do ./$$t || exit 1; done
 
 $(BUILD_DIR)/test_%: $(LIB_OBJS) tests/test_%.c | $(BUILD_DIR)

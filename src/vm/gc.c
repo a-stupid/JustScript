@@ -2,9 +2,34 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "object.h"
 #include "vm.h"
+
+static bool value_is_dead_obj(JustValue v) {
+    return JUST_IS_OBJ(v) && !JUST_AS_OBJ(v)->is_marked;
+}
+
+static void table_get_weak_mode(
+    const JustObjString* mode_key,
+    const JustObjTable* table,
+    bool* out_weak_k,
+    bool* out_weak_v
+) {
+    *out_weak_k = false;
+    *out_weak_v = false;
+    if (mode_key == nullptr || table == nullptr || table->metatable == nullptr) {
+        return;
+    }
+    JustValue mode_val = JUST_NIL();
+    if (just_table_rawget(table->metatable, JUST_OBJ(mode_key), &mode_val) &&
+        JUST_IS_STRING(mode_val)) {
+        const char* s = JUST_AS_CSTRING(mode_val);
+        *out_weak_k = (strchr(s, 'k') != nullptr);
+        *out_weak_v = (strchr(s, 'v') != nullptr);
+    }
+}
 
 void just_gc_mark_object(JustHeap* heap, JustObj* obj) {
     if (obj == nullptr || obj->is_marked) {
@@ -23,8 +48,8 @@ void just_gc_mark_object(JustHeap* heap, JustObj* obj) {
         size_t new_cap = JUST_GROW_CAPACITY(heap->gray_capacity);
         JustObj** new_stack = (JustObj**)realloc(heap->gray_stack, sizeof(JustObj*) * new_cap);
         if (new_stack == nullptr) {
-            fprintf(stderr, "JustScript fatal: GC gray stack out of memory.\n");
-            exit(EXIT_FAILURE);
+            heap->oom_triggered = true;
+            return;
         }
         heap->gray_stack = new_stack;
         heap->gray_capacity = new_cap;
@@ -55,7 +80,8 @@ static void mark_value_array(JustHeap* heap, JustValueArray* array) {
     }
 }
 
-static void blacken_object(JustHeap* heap, JustObj* obj) {
+static void blacken_object(JustVM* vm, JustObj* obj) {
+    JustHeap* heap = &vm->heap;
 #ifdef JUST_DEBUG_LOG_GC
     printf("[gc] blacken %p ", (void*)obj);
     just_value_print(JUST_OBJ(obj));
@@ -96,6 +122,7 @@ static void blacken_object(JustHeap* heap, JustObj* obj) {
         case JUST_OBJ_FUNCTION: {
             JustObjFunction* fn = (JustObjFunction*)obj;
             just_gc_mark_object(heap, (JustObj*)fn->name);
+            just_gc_mark_object(heap, (JustObj*)fn->source_name);
             if (fn->param_names != nullptr) {
                 for (uint8_t i = 0; i < fn->arity; i++) {
                     just_gc_mark_object(heap, (JustObj*)fn->param_names[i]);
@@ -121,7 +148,37 @@ static void blacken_object(JustHeap* heap, JustObj* obj) {
             JustObjTable* table = (JustObjTable*)obj;
             // CRITICAL: Always trace metatable pointer!
             just_gc_mark_object(heap, (JustObj*)table->metatable);
-            just_gc_mark_table_map(heap, &table->entries);
+            bool weak_k = false;
+            bool weak_v = false;
+            table_get_weak_mode(vm->mode_key_str, table, &weak_k, &weak_v);
+            if (!weak_v) {
+                // Integer keys in array[] are numbers (never collectible), so values are strong
+                // unless values themselves are weak (`__mode` contains 'v').
+                for (size_t i = 0; i < table->array_capacity; i++) {
+                    if (!JUST_IS_NIL(table->array[i])) {
+                        just_gc_mark_value(heap, table->array[i]);
+                    }
+                }
+            }
+            if (!weak_k && !weak_v) {
+                just_gc_mark_table_map(heap, &table->entries);
+            } else if (!weak_k && weak_v) {
+                for (size_t i = 0; i < table->entries.capacity; i++) {
+                    JustTableEntry* entry = &table->entries.entries[i];
+                    if (!JUST_IS_NIL(entry->key)) {
+                        just_gc_mark_value(heap, entry->key);
+                    }
+                }
+            } else if (weak_k && !weak_v) {
+                // Ephemeron: mark value only if key is already known alive.
+                for (size_t i = 0; i < table->entries.capacity; i++) {
+                    JustTableEntry* entry = &table->entries.entries[i];
+                    if (!JUST_IS_NIL(entry->key) && !value_is_dead_obj(entry->key)) {
+                        just_gc_mark_value(heap, entry->value);
+                    }
+                }
+            }
+            // If weak_k && weak_v ("kv"), mark neither key nor value.
             break;
         }
 
@@ -142,13 +199,93 @@ static void blacken_object(JustHeap* heap, JustObj* obj) {
             }
             break;
         }
+
+        case JUST_OBJ_USERDATA: {
+            JustObjUserdata* ud = (JustObjUserdata*)obj;
+            just_gc_mark_object(heap, (JustObj*)ud->metatable);
+            break;
+        }
     }
 }
 
-static void trace_references(JustHeap* heap) {
+static void trace_references(JustVM* vm) {
+    JustHeap* heap = &vm->heap;
     while (heap->gray_count > 0) {
         JustObj* obj = heap->gray_stack[--heap->gray_count];
-        blacken_object(heap, obj);
+        blacken_object(vm, obj);
+    }
+}
+
+// Fixpoint propagation for ephemeron tables (`__mode = "k"`): if a key became marked,
+// mark its associated value and trace newly reachable objects until convergence.
+static void propagate_ephemerons(JustVM* vm) {
+    JustHeap* heap = &vm->heap;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (JustObj* obj = heap->objects; obj != nullptr; obj = obj->next) {
+            if (!obj->is_marked || obj->type != JUST_OBJ_TABLE) {
+                continue;
+            }
+            JustObjTable* tbl = (JustObjTable*)obj;
+            bool weak_k = false;
+            bool weak_v = false;
+            table_get_weak_mode(vm->mode_key_str, tbl, &weak_k, &weak_v);
+            if (!weak_k || weak_v) {
+                continue;
+            }
+            for (size_t i = 0; i < tbl->entries.capacity; i++) {
+                JustTableEntry* entry = &tbl->entries.entries[i];
+                if (!JUST_IS_NIL(entry->key) &&
+                    !value_is_dead_obj(entry->key) &&
+                    value_is_dead_obj(entry->value)) {
+                    just_gc_mark_value(heap, entry->value);
+                    changed = true;
+                }
+            }
+        }
+        if (changed) {
+            trace_references(vm);
+        }
+    }
+}
+
+static void clear_weak_tables(JustVM* vm, bool clear_keys, bool clear_values) {
+    JustHeap* heap = &vm->heap;
+    for (JustObj* obj = heap->objects; obj != nullptr; obj = obj->next) {
+        if (!obj->is_marked || obj->type != JUST_OBJ_TABLE) {
+            continue;
+        }
+        JustObjTable* tbl = (JustObjTable*)obj;
+        bool weak_k = false;
+        bool weak_v = false;
+        table_get_weak_mode(vm->mode_key_str, tbl, &weak_k, &weak_v);
+        bool check_k = clear_keys && weak_k;
+        bool check_v = clear_values && weak_v;
+        if (!check_k && !check_v) {
+            continue;
+        }
+        if (check_v) {
+            for (size_t i = 0; i < tbl->array_capacity; i++) {
+                if (!JUST_IS_NIL(tbl->array[i]) && value_is_dead_obj(tbl->array[i])) {
+                    tbl->array[i] = JUST_NIL();
+                    tbl->array_live--;
+                }
+            }
+        }
+        for (size_t i = 0; i < tbl->entries.capacity; i++) {
+            JustTableEntry* entry = &tbl->entries.entries[i];
+            if (JUST_IS_NIL(entry->key)) {
+                continue;
+            }
+            bool dead_k = check_k && value_is_dead_obj(entry->key);
+            bool dead_v = check_v && value_is_dead_obj(entry->value);
+            if (dead_k || dead_v) {
+                entry->key = JUST_NIL();
+                entry->value = JUST_BOOL(true); // tombstone
+                tbl->entries.live_count--;
+            }
+        }
     }
 }
 
@@ -171,10 +308,25 @@ static void mark_vm_roots(JustVM* vm) {
     just_gc_mark_object(heap, (JustObj*)vm->cli_args);
     just_gc_mark_object(heap, (JustObj*)vm->coro_wrap_mt);
     just_gc_mark_object(heap, (JustObj*)vm->gc_key_str);
+    just_gc_mark_object(heap, (JustObj*)vm->mode_key_str);
+    for (int i = 0; i < JUST_MM_COUNT; i++) {
+        just_gc_mark_object(heap, (JustObj*)vm->mm_keys[i]);
+    }
     just_gc_mark_value(heap, vm->error_value);
 
     for (size_t i = 0; i < vm->temp_root_count; i++) {
         just_gc_mark_value(heap, vm->temp_roots[i]);
+    }
+
+    for (size_t i = 0; i < vm->userdata_type_count; i++) {
+        just_gc_mark_object(heap, (JustObj*)vm->userdata_types[i].name);
+        just_gc_mark_object(heap, (JustObj*)vm->userdata_types[i].metatable);
+    }
+
+    for (size_t i = 0; i < vm->ref_capacity; i++) {
+        if (vm->refs[i].in_use) {
+            just_gc_mark_value(heap, vm->refs[i].value);
+        }
     }
 
     for (size_t i = 0; i < vm->ready_count; i++) {
@@ -234,10 +386,14 @@ void just_gc_collect(JustVM* vm) {
     // 1. Mark all VM roots.
     mark_vm_roots(vm);
 
-    // 2. Trace transitive references (Tri-color gray -> black).
-    trace_references(heap);
+    // 2. Trace transitive references (Tri-color gray -> black) + ephemeron fixpoint.
+    trace_references(vm);
+    propagate_ephemerons(vm);
 
-    // 3. Collect unreachable tables with `__gc` finalizers (Lua-style safe finalization).
+    // 3. Clear weak values BEFORE resurrecting tables for `__gc` finalizers.
+    clear_weak_tables(vm, false, true);
+
+    // 4. Collect unreachable tables with `__gc` finalizers (Lua-style safe finalization).
     typedef struct {
         JustObjTable* table;
         JustValue finalizer;
@@ -272,16 +428,18 @@ void just_gc_collect(JustVM* vm) {
             just_gc_mark_object(heap, (JustObj*)pending[i].table);
             just_gc_mark_value(heap, pending[i].finalizer);
         }
-        trace_references(heap);
+        trace_references(vm);
+        propagate_ephemerons(vm);
     }
 
-    // 4. Remove white strings from the weak interning table BEFORE sweeping.
+    // 5. Clear remaining weak keys/values and remove white strings from weak interning pool.
+    clear_weak_tables(vm, true, true);
     just_table_map_remove_white(&heap->strings);
 
-    // 5. Sweep all remaining unmarked objects.
+    // 6. Sweep all remaining unmarked objects.
     sweep(heap);
 
-    // 6. Update dynamic GC threshold.
+    // 7. Update dynamic GC threshold.
     size_t next = heap->bytes_allocated * JUST_GC_HEAP_GROW_FACTOR;
     if (next < 64 * 1024) {
         next = 64 * 1024;
@@ -295,7 +453,7 @@ void just_gc_collect(JustVM* vm) {
            heap->next_gc);
 #endif
 
-    // 7. Run `__gc(self)` finalizers with GC suppressed (on the next cycle, gc_finalized==true -> swept).
+    // 8. Run `__gc(self)` finalizers with GC suppressed (on the next cycle, gc_finalized==true -> swept).
     for (size_t i = 0; i < pending_count; i++) {
         JustValue arg = JUST_OBJ(pending[i].table);
         (void)just_vm_call_sync(vm, pending[i].finalizer, 1, &arg, nullptr);

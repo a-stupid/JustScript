@@ -15,9 +15,20 @@ static JustObjThread* task_coerce_thread(JustVM* vm, JustValue val, const char* 
     return nullptr;
 }
 
+static bool task_check_quota(JustVM* vm) {
+    if (vm->max_tasks > 0 && (vm->ready_count + vm->timer_count) >= vm->max_tasks) {
+        just_vm_runtime_error(vm, "Task scheduler limit exceeded (max %zu tasks).", vm->max_tasks);
+        return false;
+    }
+    return true;
+}
+
 static int task_spawn(JustVM* vm, int arg_count, JustValue* args) {
     if (arg_count < 1) {
         just_vm_runtime_error(vm, "task.spawn expects a function or thread.");
+        return -1;
+    }
+    if (!task_check_quota(vm)) {
         return -1;
     }
     JustObjThread* co = task_coerce_thread(vm, args[0], "spawn");
@@ -39,6 +50,9 @@ static int task_defer(JustVM* vm, int arg_count, JustValue* args) {
         just_vm_runtime_error(vm, "task.defer expects a function or thread.");
         return -1;
     }
+    if (!task_check_quota(vm)) {
+        return -1;
+    }
     JustObjThread* co = task_coerce_thread(vm, args[0], "defer");
     if (co == nullptr) {
         return -1;
@@ -58,6 +72,10 @@ static int task_wait(JustVM* vm, int arg_count, JustValue* args) {
         secs = JUST_AS_NUMBER(args[0]);
         if (secs < 0.0) secs = 0.0;
     }
+    if (vm->max_wait_seconds > 0.0 && secs > vm->max_wait_seconds) {
+        just_vm_runtime_error(vm, "task.wait duration exceeds sandbox limit (max %.3gs).", vm->max_wait_seconds);
+        return -1;
+    }
 
     if (vm->current_thread == vm->main_thread) {
         double start = just_vm_monotonic_seconds();
@@ -74,6 +92,9 @@ static int task_wait(JustVM* vm, int arg_count, JustValue* args) {
         return 1;
     }
 
+    if (!task_check_quota(vm)) {
+        return -1;
+    }
     just_vm_task_delay(vm, secs, vm->current_thread, 0, nullptr, true);
     return just_vm_thread_yield(vm, 0, nullptr);
 }
@@ -84,6 +105,13 @@ static int task_delay(JustVM* vm, int arg_count, JustValue* args) {
         return -1;
     }
     double secs = JUST_AS_NUMBER(args[0]);
+    if (vm->max_wait_seconds > 0.0 && secs > vm->max_wait_seconds) {
+        just_vm_runtime_error(vm, "task.delay duration exceeds sandbox limit (max %.3gs).", vm->max_wait_seconds);
+        return -1;
+    }
+    if (!task_check_quota(vm)) {
+        return -1;
+    }
     JustObjThread* co = task_coerce_thread(vm, args[1], "delay");
     if (co == nullptr) {
         return -1;

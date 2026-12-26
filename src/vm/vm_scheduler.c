@@ -18,8 +18,10 @@ void just_vm_task_defer(JustVM* vm, JustObjThread* co, int arg_count, const Just
         size_t new_cap = vm->ready_capacity < 8 ? 8 : vm->ready_capacity * 2;
         JustReadyTask* next = (JustReadyTask*)realloc(vm->ready_queue, sizeof(JustReadyTask) * new_cap);
         if (next == nullptr) {
-            fprintf(stderr, "JustScript fatal: scheduler ready queue out of memory.\n");
-            exit(EXIT_FAILURE);
+            vm->heap.oom_triggered = true;
+            vm->fatal_error = JUST_INTERPRET_OOM_ERROR;
+            just_vm_runtime_error(vm, "Out of memory in task scheduler.");
+            return;
         }
         vm->ready_queue = next;
         vm->ready_capacity = new_cap;
@@ -51,8 +53,10 @@ void just_vm_task_delay(
         size_t new_cap = vm->timer_capacity < 8 ? 8 : vm->timer_capacity * 2;
         JustTimerTask* next = (JustTimerTask*)realloc(vm->timer_queue, sizeof(JustTimerTask) * new_cap);
         if (next == nullptr) {
-            fprintf(stderr, "JustScript fatal: scheduler timer queue out of memory.\n");
-            exit(EXIT_FAILURE);
+            vm->heap.oom_triggered = true;
+            vm->fatal_error = JUST_INTERPRET_OOM_ERROR;
+            just_vm_runtime_error(vm, "Out of memory in task scheduler.");
+            return;
         }
         vm->timer_queue = next;
         vm->timer_capacity = new_cap;
@@ -127,7 +131,10 @@ static void scheduler_promote_expired_timers(JustVM* vm) {
 }
 
 void just_vm_run_scheduler(JustVM* vm) {
-    while (vm->ready_count > 0 || vm->timer_count > 0) {
+    while ((vm->ready_count > 0 || vm->timer_count > 0) && vm->fatal_error == JUST_INTERPRET_OK) {
+        if (!just_vm_check_limits(vm)) {
+            break;
+        }
         scheduler_promote_expired_timers(vm);
 
         if (vm->ready_count > 0) {
@@ -152,7 +159,16 @@ void just_vm_run_scheduler(JustVM* vm) {
                     min_wake = vm->timer_queue[i].wake_time;
                 }
             }
-            double dt = min_wake - just_vm_monotonic_seconds();
+            double now = just_vm_monotonic_seconds();
+            if (vm->timeout_seconds > 0.0 && now >= vm->exec_deadline) {
+                vm->fatal_error = JUST_INTERPRET_TIMEOUT_ERROR;
+                just_vm_runtime_error(vm, "Execution timeout exceeded.");
+                break;
+            }
+            double dt = min_wake - now;
+            if (vm->timeout_seconds > 0.0 && now + dt > vm->exec_deadline) {
+                dt = vm->exec_deadline - now;
+            }
             if (dt > 0.0) {
                 struct timespec req;
                 req.tv_sec = (time_t)dt;

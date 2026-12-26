@@ -81,8 +81,17 @@ JustInterpretResult just_cli_run_source(
         just_ast_dump_program(&program);
     }
 
+    const char* source_name = "<script>";
+    if (repl_expr_mode) {
+        source_name = "<repl>";
+    } else if (opts != nullptr && opts->file_path != nullptr) {
+        source_name = opts->file_path;
+    } else if (opts != nullptr && opts->eval_code != nullptr) {
+        source_name = "<eval>";
+    }
+
     JustObjFunction* script_fn = nullptr;
-    JustCompileResult comp_res = just_compile_program(&vm->heap, &program, &script_fn);
+    JustCompileResult comp_res = just_compile_program_named(&vm->heap, &program, source_name, &script_fn);
     just_arena_free(&arena);
 
     if (comp_res.had_error) {

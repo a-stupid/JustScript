@@ -67,7 +67,6 @@ static uint8_t parse_modifiers(Parser* p) {
         uint8_t bit = JUST_MOD_NONE;
         switch (tok.type) {
             case TOK_PUBLIC:   bit = JUST_MOD_PUBLIC; break;
-            case TOK_LOCAL:    bit = JUST_MOD_LOCAL; break;
             case TOK_CONST:    bit = JUST_MOD_CONST; break;
             case TOK_READONLY: bit = JUST_MOD_READONLY; break;
             default: break;
@@ -77,9 +76,6 @@ static uint8_t parse_modifiers(Parser* p) {
             return mods;
         }
         mods |= bit;
-    }
-    if ((mods & JUST_MOD_PUBLIC) && (mods & JUST_MOD_LOCAL)) {
-        just_parser_error_at(p, p->previous, "Cannot combine 'public' and 'local' modifiers.");
     }
     return mods;
 }
@@ -259,7 +255,12 @@ static JustStmt* parse_var_decl(Parser* p, uint8_t modifiers, int line) {
         };
     } while (just_parser_match(p, TOK_COMMA));
 
-    just_parser_consume(p, TOK_EQUAL, "Expected '=' in variable declaration.");
+    bool is_colon_eq = false;
+    if (just_parser_match(p, TOK_COLON_EQUAL)) {
+        is_colon_eq = true;
+    } else if (!just_parser_match(p, TOK_EQUAL)) {
+        just_parser_error_at(p, p->current, "Expected ':=' or '=' in variable declaration.");
+    }
 
     JustExpr* temp_vals[32];
     size_t value_count = 0;
@@ -277,6 +278,7 @@ static JustStmt* parse_var_decl(Parser* p, uint8_t modifiers, int line) {
     stmt->kind = STMT_VAR_DECL;
     stmt->line = line;
     stmt->as.var_decl.modifiers = modifiers;
+    stmt->as.var_decl.is_decl = is_colon_eq || (modifiers != JUST_MOD_NONE);
     stmt->as.var_decl.name_count = name_count;
     stmt->as.var_decl.names = (JustIdent*)just_arena_alloc(p->arena, sizeof(JustIdent) * name_count);
     memcpy(stmt->as.var_decl.names, temp_names, sizeof(JustIdent) * name_count);
@@ -468,7 +470,8 @@ JustStmt* just_parse_statement(Parser* p) {
         return parse_function_decl(p, JUST_MOD_NONE, line);
     }
 
-    if (just_parser_check(p, TOK_IDENT) && just_parser_check_next(p, TOK_COMMA)) {
+    if (just_parser_check(p, TOK_IDENT) &&
+        (just_parser_check_next(p, TOK_COLON_EQUAL) || just_parser_check_next(p, TOK_COMMA))) {
         return parse_var_decl(p, JUST_MOD_NONE, p->current.line);
     }
 

@@ -21,6 +21,23 @@ static inline JustValue just_vm_stack_peek(const JustObjThread* t, size_t distan
     return t->stack_top[-1 - (ptrdiff_t)distance];
 }
 
+static inline void just_vm_push_fast(JustVM* vm, JustObjThread* t, JustValue value) {
+    if (t->stack_top < t->stack + t->stack_capacity) {
+        *t->stack_top++ = value;
+        return;
+    }
+    just_vm_push(vm, value);
+}
+
+static inline bool just_vm_check_limits_fast(JustVM* vm) {
+    if (vm->max_instructions == 0 && vm->timeout_seconds == 0.0 &&
+        vm->fatal_error == JUST_INTERPRET_OK && !vm->heap.oom_triggered &&
+        !atomic_load_explicit(&vm->interrupt_requested, memory_order_relaxed)) {
+        return true;
+    }
+    return just_vm_check_limits(vm);
+}
+
 // Call machinery (vm.c)
 [[nodiscard]] bool just_vm_call_closure(
     JustVM* vm,
@@ -45,6 +62,14 @@ static inline JustValue just_vm_stack_peek(const JustObjThread* t, size_t distan
 );
 
 // Metamethods & table dispatch (vm_meta.c)
+[[nodiscard]] bool just_vm_get_mm(JustVM* vm, JustValue value, JustMMTag tag, JustValue* out_mm);
+[[nodiscard]] bool just_vm_get_binary_mm(
+    JustVM* vm,
+    JustValue a,
+    JustValue b,
+    JustMMTag tag,
+    JustValue* out_mm
+);
 [[nodiscard]] bool just_vm_get_metamethod(JustVM* vm, JustValue value, const char* name, JustValue* out_mm);
 [[nodiscard]] bool just_vm_get_binary_metamethod(
     JustVM* vm,
@@ -60,7 +85,7 @@ static inline JustValue just_vm_stack_peek(const JustObjThread* t, size_t distan
     JustVM* vm,
     JustValue a,
     JustValue b,
-    const char* mm_name,
+    JustMMTag tag,
     const char* op_label
 );
 

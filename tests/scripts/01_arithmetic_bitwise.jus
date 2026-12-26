@@ -29,28 +29,28 @@ assert(!!false == false, "false is falsy")
 assert(!!nil == false, "nil is falsy")
 
 // Short-circuit side-effect check
-calls = 0
+calls := 0
 function bump(val) {
     calls += 1
     return val
 }
 
-r1 = false && bump(1)
+r1 := false && bump(1)
 assert(r1 == false && calls == 0, "&& short-circuits on false")
 
-r2 = nil && bump(1)
+r2 := nil && bump(1)
 assert(r2 == nil && calls == 0, "&& short-circuits on nil")
 
-r3 = true || bump(1)
+r3 := true || bump(1)
 assert(r3 == true && calls == 0, "|| short-circuits on true")
 
-r4 = 0 || bump(1)
+r4 := 0 || bump(1)
 assert(r4 == 0 && calls == 0, "|| short-circuits on truthy 0")
 
-r5 = false || bump(99)
+r5 := false || bump(99)
 assert(r5 == 99 && calls == 1, "|| evaluates RHS when LHS falsy")
 
-r6 = 0 && bump(77)
+r6 := 0 && bump(77)
 assert(r6 == 77 && calls == 2, "&& evaluates RHS when LHS truthy")
 
 // Chained ternary
