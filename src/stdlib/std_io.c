@@ -74,18 +74,39 @@ static int io_read_line(JustVM* vm, int argc, JustValue* argv) {
         fputs(JUST_AS_CSTRING(argv[0]), stdout);
         fflush(stdout);
     }
-    char* line = nullptr;
-    size_t cap = 0;
-    ssize_t n = getline(&line, &cap, stdin);
-    if (n < 0) {
+    size_t cap = 128;
+    size_t len = 0;
+    char* line = (char*)malloc(cap);
+    if (line == nullptr) {
+        just_vm_push(vm, JUST_NIL());
+        return 1;
+    }
+    int c;
+    bool got_any = false;
+    while ((c = fgetc(stdin)) != EOF) {
+        got_any = true;
+        if (c == '\n') break;
+        if (len + 1 >= cap) {
+            cap *= 2;
+            char* next = (char*)realloc(line, cap);
+            if (next == nullptr) {
+                free(line);
+                just_vm_push(vm, JUST_NIL());
+                return 1;
+            }
+            line = next;
+        }
+        line[len++] = (char)c;
+    }
+    if (!got_any) {
         free(line);
         just_vm_push(vm, JUST_NIL());
         return 1;
     }
-    while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
-        n--;
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+        len--;
     }
-    JustObjString* s = just_string_copy(&vm->heap, line, (size_t)n);
+    JustObjString* s = just_string_copy(&vm->heap, line, len);
     free(line);
     just_vm_push(vm, JUST_OBJ(s));
     return 1;
