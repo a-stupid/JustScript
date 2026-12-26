@@ -6,11 +6,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 double just_vm_monotonic_seconds(void) {
+#ifdef _WIN32
+    LARGE_INTEGER freq, counter;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&counter);
+    return (double)counter.QuadPart / (double)freq.QuadPart;
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#endif
 }
 
 void just_vm_task_defer(JustVM* vm, JustObjThread* co, int arg_count, const JustValue* args) {
@@ -170,12 +181,18 @@ void just_vm_run_scheduler(JustVM* vm) {
                 dt = vm->exec_deadline - now;
             }
             if (dt > 0.0) {
+#ifdef _WIN32
+                DWORD ms = (DWORD)(dt * 1000.0);
+                if (ms == 0) ms = 1;
+                Sleep(ms);
+#else
                 struct timespec req;
                 req.tv_sec = (time_t)dt;
                 req.tv_nsec = (long)((dt - (double)req.tv_sec) * 1e9);
                 if (req.tv_nsec < 0) req.tv_nsec = 0;
                 if (req.tv_nsec >= 1000000000L) req.tv_nsec = 999999999L;
                 nanosleep(&req, nullptr);
+#endif
             }
         }
     }

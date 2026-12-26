@@ -206,7 +206,8 @@ assert(!ok_bad2)
 // ============================================================
 assert(os.time() > 1700000000)
 assert(os.date("!%Y-%m-%d", 0) == "1970-01-01")
-assert(os.platform() == "linux")
+plat := os.platform()
+assert(plat == "linux" || plat == "macos" || plat == "windows")
 assert(tbl.isfrozen(os.args))
 
 tmp_path := "/tmp/justscript_m10_io_test.txt"

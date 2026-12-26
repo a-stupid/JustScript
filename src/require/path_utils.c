@@ -86,9 +86,16 @@ bool just_path_resolve_candidate(
 
 const char* just_path_canonicalize(const char* path, char* out_buf, size_t out_size) {
     char resolved[PATH_MAX];
+#ifdef _WIN32
+    if (_fullpath(resolved, path, sizeof(resolved)) != nullptr) {
+        snprintf(out_buf, out_size, "%s", resolved);
+        return out_buf;
+    }
+#else
     if (realpath(path, resolved) != nullptr) {
         snprintf(out_buf, out_size, "%s", resolved);
         return out_buf;
     }
+#endif
     return path;
 }

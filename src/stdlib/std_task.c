@@ -3,6 +3,10 @@
 #include "stdlib_internal.h"
 
 #include <time.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 static JustObjThread* task_coerce_thread(JustVM* vm, JustValue val, const char* fn_name) {
     if (JUST_IS_THREAD(val)) {
@@ -80,12 +84,18 @@ static int task_wait(JustVM* vm, int arg_count, JustValue* args) {
     if (vm->current_thread == vm->main_thread) {
         double start = just_vm_monotonic_seconds();
         if (secs > 0.0) {
+#ifdef _WIN32
+            DWORD ms = (DWORD)(secs * 1000.0);
+            if (ms == 0) ms = 1;
+            Sleep(ms);
+#else
             struct timespec req;
             req.tv_sec = (time_t)secs;
             req.tv_nsec = (long)((secs - (double)req.tv_sec) * 1e9);
             if (req.tv_nsec < 0) req.tv_nsec = 0;
             if (req.tv_nsec >= 1000000000L) req.tv_nsec = 999999999L;
             nanosleep(&req, nullptr);
+#endif
         }
         double elapsed = just_vm_monotonic_seconds() - start;
         just_vm_push(vm, JUST_NUMBER(elapsed));

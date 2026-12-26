@@ -7,10 +7,7 @@
 #include <time.h>
 
 static int os_clock(JustVM* vm, [[maybe_unused]] int argc, [[maybe_unused]] JustValue* argv) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    double secs = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-    just_vm_push(vm, JUST_NUMBER(secs));
+    just_vm_push(vm, JUST_NUMBER(just_vm_monotonic_seconds()));
     return 1;
 }
 
@@ -62,7 +59,12 @@ static int os_date(JustVM* vm, int argc, JustValue* argv) {
     }
 
     struct tm tm_val;
+#ifdef _WIN32
+    errno_t tm_err = use_utc ? gmtime_s(&tm_val, &ts) : localtime_s(&tm_val, &ts);
+    struct tm* res_tm = (tm_err == 0) ? &tm_val : nullptr;
+#else
     struct tm* res_tm = use_utc ? gmtime_r(&ts, &tm_val) : localtime_r(&ts, &tm_val);
+#endif
     if (res_tm == nullptr) {
         just_vm_runtime_error(vm, "os.date: invalid timestamp.");
         return -1;
